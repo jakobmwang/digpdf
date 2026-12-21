@@ -1,0 +1,9 @@
+digpdf 0.11
+pypdfium2 0.09
+markitdown 0.67
+pymupdf4llm 1.71
+liteparse 0.09
+marker 10.31
+mineru 17.65
+docling 43.83
+xberg 0.34
