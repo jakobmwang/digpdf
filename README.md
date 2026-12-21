@@ -44,6 +44,7 @@ We asked each question five times for each parser output. Here are the results:
 | MinerU 4.2.3 | 20/45 | ❌ | ❌ | ✅ | ✅ | ❌ | ✅ | ✅ | ❌ | ❌ | 17.65 |
 | Docling 2.132.0 | 20/45 | ❌ | ❌ | ❌ | ✅ | ❌ | ✅ | ✅ | ✅ | ❌ | 43.83 |
 | Xberg 1.3.9 | 18/45 | ❌ | ❌ | ✅ | ✅ | ❌ | ⚠️ | ❌ | ✅ | ❌ | 0.34 |
+| OpenDataLoader 2.7.0 | 15/45 | ❌ | ❌ | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ | ✅ | 1.01 |
 
 ✅ 5/5 correct · ⚠️ 3/5 · ❌ 0/5 · Times are single-core (incl. imports and model loading).
 

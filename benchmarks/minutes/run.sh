@@ -21,4 +21,5 @@ marker marker-pdf==2.2.0
 mineru mineru==4.2.3
 docling docling==2.132.0 easyocr==1.7.2
 xberg xberg==1.3.9
+opendataloader opendataloader-pdf==2.7.0
 PARSERS

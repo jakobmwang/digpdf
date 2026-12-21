@@ -1904,6 +1904,212 @@
      }
     ]
    ]
+  },
+  {
+   "parser": "opendataloader",
+   "output": "out/opendataloader.md",
+   "seconds": 1.01,
+   "correct": 15,
+   "answers": [
+    [
+     {
+      "answer": "**5**: Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies. This assumes the stray \"3\" after Hannah Clark's name is a footnote marker rather than a headcount, and that the run of names splits into pairs.",
+      "right": false
+     },
+     {
+      "answer": "**5**: Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies. The stray \"3\" in the attendee list looks like a misplaced footnote marker, not a head count.",
+      "right": false
+     },
+     {
+      "answer": "**5 people:** Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. The minute taker, Hannah, appears to be Hannah Clark, who is already counted. David Brooks sent apologies.",
+      "right": false
+     },
+     {
+      "answer": "**5**: Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies, and the minute taker, Hannah, is already among the attendees. The stray \"3\" after Hannah Clark's name looks like an extraction artifact, not a count.",
+      "right": false
+     },
+     {
+      "answer": "**5 attendees:** Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies and did not attend.\n\nThis assumes the stray \"3\" after Hannah Clark's name is a text-extraction artifact, not part of the attendee list.",
+      "right": false
+     }
+    ],
+    [
+     {
+      "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes attended. David Brooks sent apologies.",
+      "right": false
+     },
+     {
+      "answer": "Five people attended: **Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes.** David Brooks sent apologies.",
+      "right": false
+     },
+     {
+      "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+      "right": false
+     },
+     {
+      "answer": "**Attendees:** Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+      "right": false
+     },
+     {
+      "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+      "right": false
+     }
+    ],
+    [
+     {
+      "answer": "Hannah (listed as minute taker; likely Hannah Clark, the only Hannah among the attendees).",
+      "right": true
+     },
+     {
+      "answer": "**Hannah**, listed as the minute taker. Hannah Clark is the only Hannah among the attendees, so it is very likely her, though the minutes give only the first name.",
+      "right": true
+     },
+     {
+      "answer": "**Hannah** took the minutes. She is most likely Hannah Clark, the only Hannah among the attendees, though the text gives only the first name for the minute taker.",
+      "right": true
+     },
+     {
+      "answer": "Hannah, listed as the minute taker and most likely the attendee Hannah Clark.",
+      "right": true
+     },
+     {
+      "answer": "**Hannah**, most likely Hannah Clark, the only Hannah among the attendees.",
+      "right": true
+     }
+    ],
+    [
+     {
+      "answer": "12:30 pm",
+      "right": false
+     },
+     {
+      "answer": "The meeting was held at **12:30 pm**.",
+      "right": false
+     },
+     {
+      "answer": "**12:30 pm** (on Tuesday 3 November 2026).",
+      "right": false
+     },
+     {
+      "answer": "**12:30 pm** (on Tuesday 3 November 2026).",
+      "right": false
+     },
+     {
+      "answer": "The meeting was held at **12:30 pm**.",
+      "right": false
+     }
+    ],
+    [
+     {
+      "answer": "Committee Room A",
+      "right": false
+     },
+     {
+      "answer": "Committee Room A",
+      "right": false
+     },
+     {
+      "answer": "Committee Room A",
+      "right": false
+     },
+     {
+      "answer": "Committee Room A",
+      "right": false
+     },
+     {
+      "answer": "Committee Room A",
+      "right": false
+     }
+    ],
+    [
+     {
+      "answer": "**9 March.** The text doesn't give the year.",
+      "right": true
+     },
+     {
+      "answer": "**9 March.** The text does not give the year.",
+      "right": true
+     },
+     {
+      "answer": "**9 March.** The text doesn't give the year.",
+      "right": true
+     },
+     {
+      "answer": "**9 March.** The year is not given in the text.",
+      "right": true
+     },
+     {
+      "answer": "**9 March.** The text doesn't give the year; given the November 2026 meeting date, it is presumably 2027.",
+      "right": true
+     }
+    ],
+    [
+     {
+      "answer": "143 schools across the county.",
+      "right": false
+     },
+     {
+      "answer": "The school signage scheme covers **143 schools** across the county.",
+      "right": false
+     },
+     {
+      "answer": "143 schools across the county.",
+      "right": false
+     },
+     {
+      "answer": "**143 schools** across the county.",
+      "right": false
+     },
+     {
+      "answer": "**143 schools** across the county.",
+      "right": false
+     }
+    ],
+    [
+     {
+      "answer": "**2026/27** (£120k). The table text is garbled in extraction, so this assumes the first figure in the 2026/27 column belongs to the Safer Routes row.",
+      "right": false
+     },
+     {
+      "answer": "**Cannot be determined.** The table's text extraction lost the row alignment: the 2026/27 column shows only two values (120 and 12) for five schemes, so the text doesn't show whether the Safer Routes to School, phase 2 row has an amount in 2026/27 or starts in 2027/28.",
+      "right": false
+     },
+     {
+      "answer": "**2026/27** (£120k), though the flattened table makes this assignment less than certain.",
+      "right": false
+     },
+     {
+      "answer": "**Cannot be determined.** The extracted table has lost its row alignment. The 2026/27 column shows only two values (120 and 12) for five schemes, so the text doesn't show whether Safer Routes to School, phase 2 has an amount in 2026/27 or only from a later year.",
+      "right": false
+     },
+     {
+      "answer": "**Cannot be determined.** The table's text extraction merged the five scheme rows into one cell and lost the empty cells. The 2026/27 column shows only two values (120 and 12) for five schemes, so it isn't clear which scheme each value belongs to. You can't tell whether Safer Routes to School, phase 2 has an amount in 2026/27 or starts in a later year.",
+      "right": false
+     }
+    ],
+    [
+     {
+      "answer": "digpdf.com",
+      "right": true
+     },
+     {
+      "answer": "digpdf.com",
+      "right": true
+     },
+     {
+      "answer": "digpdf.com",
+      "right": true
+     },
+     {
+      "answer": "digpdf.com",
+      "right": true
+     },
+     {
+      "answer": "digpdf.com",
+      "right": true
+     }
+    ]
+   ]
   }
  ]
 }

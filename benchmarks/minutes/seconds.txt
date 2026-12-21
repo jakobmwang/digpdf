@@ -7,3 +7,4 @@ marker 10.31
 mineru 17.65
 docling 43.83
 xberg 0.34
+opendataloader 1.01

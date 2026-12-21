@@ -1,6 +1,6 @@
 # Minutes test
 
-This test evaluates nine PDF parsers on [minutes.pdf](minutes.pdf) ([page.png](page.png)), a single born-digital A4 page created for the test. The page contains a two-column details block, a table with merged header cells and footnote marks, superscript footnote numbers, a boxed note, and three text columns.
+This test evaluates ten PDF parsers on [minutes.pdf](minutes.pdf) ([page.png](page.png)), a single born-digital A4 page created for the test. The page contains a two-column details block, a table with merged header cells and footnote marks, superscript footnote numbers, a boxed note, and three text columns.
 
 ## Method
 
@@ -21,6 +21,7 @@ For each parser, Claude Opus 5.5 received only that parser's output and answered
 | MinerU 4.2.3 | `mineru-kit parse pdf -o out` | 20 | 17.65 | [out/mineru.md](out/mineru.md) |
 | Docling 2.132.0 | `DocumentConverter().convert(pdf)` | 20 | 43.83 | [out/docling.md](out/docling.md) |
 | Xberg 1.3.9 | `extract(..., ExtractionConfig(output_format="markdown"))` | 18 | 0.34 | [out/xberg.md](out/xberg.md) |
+| OpenDataLoader 2.7.0 | `convert(pdf, format="markdown", to_stdout=True)` | 15 | 1.01 | [out/opendataloader.md](out/opendataloader.md) |
 
 ## Questions
 

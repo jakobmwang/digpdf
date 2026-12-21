@@ -58,6 +58,11 @@ def xberg(pdf):
     return asyncio.run(extract(ExtractInput(kind="uri", uri=pdf), ExtractionConfig(output_format="markdown"))).results[0].content
 
 
+def opendataloader(pdf):
+    import opendataloader_pdf
+    return opendataloader_pdf.convert(pdf, format="markdown", to_stdout=True, quiet=True)
+
+
 EXT = {"digpdf": "html", "pypdfium2": "txt"}
 
 if __name__ == "__main__":
