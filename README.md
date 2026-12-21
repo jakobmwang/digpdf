@@ -59,19 +59,21 @@ As a vision gate, we used the presence of `data-visual` or `<img>` in `digpdf`'s
 
 Here are the results:
 
-| Setup | Sent to vision | ParseBench 2 |
-| --- | ---: | ---: |
-| LiteParse 2.24.0 | 0% | 53.1 |
-| **digpdf 0.5.0** (text layer only) | 0% | **57.0** |
-| Qwen3.8 27B (vision only) | 100% | 75.3 |
-| **digpdf 0.5.0** gate & draft + Qwen3.8 27B | **54%** | **80.3** |
-| **digpdf 0.5.0** draft + Qwen3.8 27B (all pages) | 100% | **83.8** |
+| Setup | VLM calls | ParseBench 2 | Notes |
+| --- | ---: | ---: | --- |
+| LiteParse 2.24.0 | 0% | 53.1 | Text layer baseline |
+| **digpdf 0.5.0** (text layer only) | 0% | **57.0** | **Beats LiteParse** on its own benchmark |
+| Qwen3.8 27B (vision only) | 100% | 75.3 | VLM baseline |
+| **digpdf 0.5.0** gate + Qwen3.8 27B | **54%** | **75.4** | Same score, **46% fewer VLM calls** |
+| **digpdf 0.5.0** gate & draft + Qwen3.8 27B | **54%** | **80.3** | **+4.9 points, 46% fewer VLM calls** |
+| **digpdf 0.5.0** draft + Qwen3.8 27B (all pages) | 100% | **83.8** | **+8.5 points** over VLM baseline |
 
 Conclusion:
 
-- Without vision, `digpdf` beats LlamaIndex's LiteParse on its own benchmark (**57.0** vs **53.1**).
-- Sending only flagged pages (**54%** of test cases) to Qwen3.8 27B beats running vision on every page (**80.3** vs **75.3**).
-- Passing `digpdf` output as a draft on every page lifts Qwen3.8 27B to **83.8** (+8.5 points).
+- Without a VLM, `digpdf` beats LlamaIndex's LiteParse on its own benchmark (**57.0** vs **53.1**).
+- Using `digpdf` as a gate alone matches running Qwen3.8 27B on every page (**75.4** vs **75.3**) while cutting VLM calls by **46%**.
+- Adding `digpdf` output as a draft on those same flagged pages (**54%** of cases) beats the VLM baseline (**80.3** vs **75.3**, **+4.9 points**).
+- Passing `digpdf` output as a draft on every page lifts Qwen3.8 27B to **83.8** (**+8.5 points**).
 
 [Full benchmark details here](https://github.com/jakobmwang/digpdf/tree/main/benchmarks/parsebench2).
 
