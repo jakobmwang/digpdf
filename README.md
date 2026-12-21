@@ -1,4 +1,4 @@
-<p align="center"><img src="https://raw.githubusercontent.com/jakobmwang/digpdf/main/logo.svg" alt="digpdf" width="140"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/jakobmwang/digpdf/main/logo.svg" alt="digpdf" width="280"></p>
 
 # digpdf
 
