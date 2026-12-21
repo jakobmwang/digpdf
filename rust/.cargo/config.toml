@@ -1,0 +1,3 @@
+# digpdf in WebAssembly (src/web.rs): lopdf's random bytes through getrandom's custom backend, which web.rs gives
+[target.wasm32-unknown-unknown]
+rustflags = ["--cfg", 'getrandom_backend="custom"']

@@ -1,0 +1,37 @@
+[package]
+name = "digpdf"
+version = "0.5.1"
+edition = "2024"
+description = "PDF to HTML for AI agents and ingestion pipelines"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jakobmwang/digpdf"
+homepage = "https://digpdf.com"
+publish = false
+
+[dependencies]
+libm = "0.2.16"
+fancy-regex = "0.20.0"
+crc32fast = "1"
+flate2 = "1.1"
+foldhash = "0.2"
+indexmap = "2"
+lopdf = { version = "0.47.0", default-features = false }
+regex = "1.13.1"
+sha1_smol = "1.0.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# in WebAssembly (web.rs) lopdf's random bytes come from the browser's or Node's crypto, through getrandom's custom
+# backend: the crate is lopdf's own, named here to name its error
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = "0.4.3"
+
+[profile.release]
+debug = "line-tables-only"
+
+# the release (tools/dist.py): no debug information, nothing of the build machine in the program
+[profile.dist]
+inherits = "release"
+debug = false
+strip = true

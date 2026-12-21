@@ -3,15 +3,18 @@ itself as llms.txt.
 
     python3 .github/pages/build.py WASM_DIR OUT_DIR
 
-WASM_DIR holds a release's WebAssembly package (digpdf.mjs, digpdf.wasm, pdfium.js, pdfium.wasm, LICENSE,
-THIRD-PARTY-NOTICES.txt); OUT_DIR gets index.html, llms.txt and wasm/. The Markdown is made HTML by GitHub's own
-API, as it shows a README.md (POST /markdown, mode markdown), with GITHUB_TOKEN where it is set."""
+WASM_DIR holds a release's WebAssembly package (digpdf.mjs, digpdf.wasm, pdfium.js, pdfium.wasm and its licence
+texts); OUT_DIR gets index.html, llms.txt, logo.svg (the favicon), og-image.png (the link preview) and wasm/. The
+Markdown is made HTML by GitHub's own API, as it shows a README.md (POST /markdown, mode markdown), with GITHUB_TOKEN
+where it is set."""
 import json, os, pathlib, shutil, sys, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 START, END = "<!-- WORKSPACE_START -->", "<!-- WORKSPACE_END -->"
-WASM = ("digpdf.mjs", "digpdf.wasm", "pdfium.js", "pdfium.wasm", "LICENSE", "THIRD-PARTY-NOTICES.txt")
+WASM = ("digpdf.mjs", "digpdf.wasm", "pdfium.js", "pdfium.wasm")
+# the texts a package carries, as many as it has: LICENSE up to 0.5.0, LICENSE-MIT and LICENSE-APACHE since 0.5.1
+TEXTS = ("LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES.txt")
 
 
 def html_of(md):
@@ -39,8 +42,13 @@ def main():
     (out / "wasm").mkdir(parents=True)
     (out / "index.html").write_text(page, encoding="utf-8")
     shutil.copyfile(ROOT / "README.md", out / "llms.txt")
+    shutil.copyfile(ROOT / "logo.svg", out / "logo.svg")
+    shutil.copyfile(HERE / "og-image.png", out / "og-image.png")
     for name in WASM:
         shutil.copyfile(wasm / name, out / "wasm" / name)
+    for name in TEXTS:
+        if (wasm / name).is_file():
+            shutil.copyfile(wasm / name, out / "wasm" / name)
 
 
 if __name__ == "__main__":

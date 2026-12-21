@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/jakobmwang/digpdf/main/logo.svg" alt="digpdf" width="140"></p>
+
 # digpdf
 
 **PDF to HTML for AI agents and ingestion pipelines**
@@ -11,7 +13,7 @@
 - Flags pages with scans, charts, formulas, or images and renders them to PNG
 - Neuters hidden content to protect against prompt injections
 - Lightweight, runs on any platform with no GPU and zero dependencies
-- **100% free, commercial use included**
+- **100% free, commercial use included (MIT or Apache 2.0)**
 
 ## Try it first
 
@@ -125,9 +127,14 @@ Pass a `Uint8Array`, `ArrayBuffer`, or Node.js `Buffer`. Conversion and renderin
 - Python package runs on Linux, macOS, and Windows (x86-64 and ARM64), Python 3.8+
 - npm package runs on Node.js 20+ and in browsers
 
-## Why HTML?
+### Build from source
 
-HTML keeps structure that Markdown drops, including merged and empty table cells, superscripts (`14` with footnote `3`, not `143`), font styles, and standard attributes for coordinates, visual flags, and hidden text.
+```bash
+python3 rust/tools/dist.py pdfium
+cargo build --release --manifest-path rust/Cargo.toml
+```
+
+## Output format
 
 ### Attributes
 
@@ -136,7 +143,7 @@ HTML keeps structure that Markdown drops, including merged and empty table cells
 | `data-page` | 1-based page number on each page `<div>`. |
 | `data-bbox` | `left,top,right,bottom` on a 0–1000 grid. Pass to `digpdf` to render to PNG. |
 | `class="s3"` | Primary block style, defined as CSS in `<head>`. |
-| `data-visual` | Chart, formula, scan, or layout the text layer cannot capture. Render to PNG. |
+| `data-visual` | Scan, chart, formula, or visual block that needs a vision model. Render to PNG. |
 | `data-sha256` | SHA-256 of an embedded `<img>`. Pass to `digpdf` to extract the image file. |
 | `data-hidden` | How content is hidden (`offpage`, `clipped`, `covered`, `invisible`, `samecolour`, `tiny`). |
 | `data-text` | Hidden text moved out of the visible flow (covered text, embedded OCR layer). |
@@ -171,9 +178,35 @@ html_for_the_model = str(soup)
 
 `<head>` records `<meta name="generator">` (digpdf version) and `<meta name="source.sha256">` (source file hash). Same file + same version = byte-identical HTML.
 
+## FAQ
+
+### Why HTML?
+
+Less loss. Still structured. Use it directly like Markdown, or prune what you don't need just as easily as JSON. HTML keeps merged and empty table cells, superscripts (`14` with footnote `3`, not `143`), font styles, coordinates, visual flags, and hidden text without inventing a custom schema.
+
+### Doesn't HTML use more tokens than Markdown?
+
+A bit more markup, though `digpdf` keeps tags minimal and moves repeated styles into `<head>`. The extra tokens are small compared to a model answering wrong because a table or column broke, and you can strip any tags or attributes you do not need.
+
+### Does it do OCR?
+
+No. `digpdf` reads the text layer only. Scans, charts, formulas, and visual blocks are flagged with `data-visual` (or `<img>`) so you can render them to PNG for a vision model.
+
+### Why not just send every page to a vision model?
+
+You can, and `digpdf` still helps. Passing `digpdf` output as a draft alongside the page image lifted Qwen3.8 27B from 75.3 to 83.8 on ParseBench 2. Using it as a gate sends only flagged pages (54% of cases) to vision and still beats vision-only on every page (80.3 vs 75.3).
+
+### Does it make any network calls?
+
+No. Everything runs locally on CPU or in WebAssembly in your browser. Your files never leave your machine.
+
+### What about encrypted or damaged PDFs?
+
+Encrypted PDFs fail with a password error. Damaged PDFs that PDFium refuses fail with an error, and files PDFium has to repair emit a warning on stderr instead of passing silently.
+
 ## Licence
 
-Free to use, modify, and redistribute, including for commercial use. Distributed as prebuilt packages. See [LICENSE](https://github.com/jakobmwang/digpdf/blob/main/LICENSE) and [THIRD-PARTY-NOTICES.txt](https://github.com/jakobmwang/digpdf/blob/main/THIRD-PARTY-NOTICES.txt).
+Dual-licensed under [MIT](https://github.com/jakobmwang/digpdf/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/jakobmwang/digpdf/blob/main/LICENSE-APACHE), at your option. See [THIRD-PARTY-NOTICES.txt](https://github.com/jakobmwang/digpdf/blob/main/THIRD-PARTY-NOTICES.txt) for bundled third-party notices.
 
 ## Links
 

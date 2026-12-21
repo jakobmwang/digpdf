@@ -1,0 +1,32 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids 7 0 R /Count 2 >>
+endobj
+7 0 obj
+[11 0 R 12 0 R]
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 21 0 R >>
+endobj
+21 0 obj
+<<  /Length 99 >>
+stream
+BT /F1 12 Tf 72 760 Td (Page one of two; the kids of the page tree are an array of their own) Tj ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 22 0 R >>
+endobj
+22 0 obj
+<<  /Length 46 >>
+stream
+BT /F1 12 Tf 72 760 Td (Page two of two) Tj ET
+endstream
+endobj
