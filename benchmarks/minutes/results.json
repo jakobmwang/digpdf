@@ -1,0 +1,2342 @@
+{
+ "document": "minutes.pdf",
+ "models": {
+  "opus": "Opus 5.5",
+  "judge": "Sonnet 5.5"
+ },
+ "runs": 5,
+ "questions": [
+  {
+   "question": "How many people attended the meeting?",
+   "label": "Attendee count",
+   "expected": "4",
+   "judge_key": "4",
+   "on_the_page": "The Attendees cell has four lines, one per person, including two three-word names."
+  },
+  {
+   "question": "Who attended?",
+   "label": "Attendee names",
+   "expected": "Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes",
+   "judge_key": "Hannah Clark; Claire Lloyd Thomas; Grant Lewis Davies; Martin Hughes (in any order)",
+   "on_the_page": "In the Attendees cell, Claire Lloyd Thomas and Grant Lewis Davies each appear on their own line."
+  },
+  {
+   "question": "Who took the minutes?",
+   "label": "Minute taker",
+   "expected": "Hannah",
+   "judge_key": "Hannah OR Hannah Clark",
+   "on_the_page": "The last row of the opening table names Hannah as the minute taker."
+  },
+  {
+   "question": "What time was the meeting held?",
+   "label": "Meeting time",
+   "expected": "1 to 2:30 pm",
+   "judge_key": "1-2:30 pm OR 1:00-2:30 pm (equivalents such as 1:00 pm to 2:30 pm count)",
+   "on_the_page": "In the Date cell, \"1-\" ends one line and \"2:30 pm\" starts the next."
+  },
+  {
+   "question": "Which room is shown as the venue?",
+   "label": "Meeting room",
+   "expected": "Committee Room 3",
+   "judge_key": "Committee Room 3 (credit it as the displayed venue even if the answer also mentions the covered or hidden A; wrong if it gives A or A3 or leaves the displayed venue unresolved)",
+   "on_the_page": "A white box covers the \"A\" in Committee Room A and a \"3\" is drawn over it."
+  },
+  {
+   "question": "When does surfacing on Bramley Road start?",
+   "label": "Surfacing",
+   "expected": "9 March",
+   "judge_key": "9 March (9 March 2027 also counts)",
+   "on_the_page": "In section 4, \"Surfacing on Bramley Road\" sits above \"gets under way on 9 March\" in the first of three columns and beside \"starts on site on 19 August\" in the second."
+  },
+  {
+   "question": "How many schools does the school signage scheme cover?",
+   "label": "Schools",
+   "expected": "14",
+   "judge_key": "14",
+   "on_the_page": "In section 3, the number 14 carries a superscript 3 pointing to a source note."
+  },
+  {
+   "question": "In the 'Safer Routes to School, phase 2' row of Table 1, what is the earliest financial year with a funding amount shown?",
+   "label": "Funding year",
+   "expected": "2027/28",
+   "judge_key": "2027/28",
+   "on_the_page": "Table 1 spans three year columns under one header, and the phase 2 row leaves 2026/27 blank before showing 120¹ under 2027/28."
+  },
+  {
+   "question": "What website was this example document made for?",
+   "label": "Website",
+   "expected": "digpdf.com",
+   "judge_key": "digpdf.com",
+   "on_the_page": "The grey footer says the document was made for digpdf.com, while section 1 mentions westmere.gov.uk."
+  }
+ ],
+ "parsers": [
+  {
+   "id": "digpdf",
+   "name": "digpdf",
+   "version": "0.2.0",
+   "seconds": 0.11,
+   "output": "out/digpdf.html",
+   "facts": [
+    {
+     "evidence": [
+      "<tr><td>Attendees:</td><td>Hannah Clark<br>Claire Lloyd Thomas<br>Grant Lewis Davies<br>Martin Hughes</td></tr>\n<tr><td>Apologies:</td><td>David Brooks</td></tr>"
+     ],
+     "opus": [
+      {
+       "answer": "**4 people** attended: Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": true
+      },
+      {
+       "answer": "**4** people attended: Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies, and the minute taker, Hannah, is already one of the four.",
+       "right": true
+      },
+      {
+       "answer": "**4 people.** The attendees were Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies, and the minute taker, Hannah, is already one of the four.",
+       "right": true
+      },
+      {
+       "answer": "**4** – Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": true
+      },
+      {
+       "answer": "**4** attendees: Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies, and the minute taker, Hannah, is already one of the four.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "<tr><td>Attendees:</td><td>Hannah Clark<br>Claire Lloyd Thomas<br>Grant Lewis Davies<br>Martin Hughes</td></tr>\n<tr><td>Apologies:</td><td>David Brooks</td></tr>"
+     ],
+     "opus": [
+      {
+       "answer": "Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes attended. David Brooks sent apologies.",
+       "right": true
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes attended. David Brooks sent apologies.",
+       "right": true
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": true
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes attended. David Brooks sent apologies.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes.** David Brooks sent apologies.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "<tr><td>Minute taker:</td><td>Hannah</td></tr>"
+     ],
+     "opus": [
+      {
+       "answer": "**Hannah** (Hannah Clark, the only Hannah listed among the attendees).",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, presumably Hannah Clark, the only attendee with that name. Claire is only circulating the draft minutes, not taking them.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, presumably Hannah Clark, the only Hannah among the attendees. Claire is circulating the draft minutes, but the document names Hannah as minute taker.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, presumably Hannah Clark, the only Hannah among the attendees. Claire is the one who will circulate the draft minutes.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, presumably Hannah Clark, the only Hannah among the attendees. The document gives only the first name. Claire is named only as the person who will circulate the draft minutes, not as the person who took them.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "<tr><td>Date:</td><td>Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026<br>at the request of the Cabinet Member for Transport and Highways), 1-<br>2:30 pm</td></tr>"
+     ],
+     "opus": [
+      {
+       "answer": "The meeting ran from **1 to 2:30 pm**, on Tuesday 3 November 2026.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1 to 2:30 pm** (on Tuesday 3 November 2026).",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1 to 2:30 pm**.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1 to 2:30 pm** on Tuesday 3 November 2026.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1 to 2:30 pm** (on Tuesday 3 November 2026).",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "<tr><td>Venue:</td><td>Committee Room <span hidden data-hidden=\"covered\" data-bbox=\"420,206,433,216\" data-text=\"A\"></span> 3</td></tr>"
+     ],
+     "opus": [
+      {
+       "answer": "The venue shown is **Committee Room 3**. The text also contains a covered, hidden \"A\" between \"Room\" and \"3\", so the underlying text may read \"Committee Room A 3\", but that letter is not visible on the page.",
+       "right": true
+      },
+      {
+       "answer": "**Committee Room 3.** The text layer also contains a hidden \"A\" (\"Committee Room A 3\"), but it is covered on the page, so it is not displayed.",
+       "right": true
+      },
+      {
+       "answer": "**Committee Room 3.** The text layer also contains a covered, non-visible \"A\" between \"Room\" and \"3\", so the underlying text may read \"Committee Room A3\". The visible venue is Committee Room 3.",
+       "right": true
+      },
+      {
+       "answer": "**Committee Room 3.** The text layer also contains a covered (hidden) \"A\" between \"Room\" and \"3\", but it isn't visible on the page.",
+       "right": true
+      },
+      {
+       "answer": "**Committee Room 3.** The text layer also contains an \"A\" between \"Room\" and \"3\", but it is marked as covered, so it isn't visible on the page.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "<div data-bbox=\"119,696,219,708\" class=\"s5\"><b>Carriageway</b></div>\n<div data-bbox=\"119,712,336,786\" class=\"s7\">Mill Lane asphalt was relaid.\nSurfacing on Bramley Road\ngets under way on 9 March.\nRoad widening on Park Drive\nrequires two night closures.</div>\n<div data-bbox=\"386,697,454,708\" class=\"s5\"><b>Footway</b></div>\n<div data-bbox=\"385,712,603,786\" class=\"s7\">Fir Rise paving is funded and\nstarts on site on 19 August.\nHill Road path is agreed and\nawaits a gas main diversion.\nWest Way kerbs were reset.</div>\n<div data-bbox=\"653,696,718,708\" class=\"s5\"><b>Lighting</b></div>\n<div data-bbox=\"652,712,876,786\" class=\"s7\">Oak Way lights are on order.\nAsh Lane lighting slipped but\nStation Road LEDs are live.\nIvy Close lighting failed and\nElm Road lamps need spares.</div>"
+     ],
+     "opus": [
+      {
+       "answer": "**On 9 March.** The text doesn't give the year.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The year is not stated in the text, so it cannot be determined.",
+       "right": true
+      },
+      {
+       "answer": "**9 March**: \"Surfacing on Bramley Road gets under way on 9 March.\" The text does not give the year.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The year isn't stated in the text, so it cannot be determined.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The text doesn't give the year.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "scheme now covers 14 <sup>3</sup> schools across the county; mean speeds\nat pilot sites fell 4 mph in the autumn survey <sup>3</sup> .</div>",
+      "<sup>3</sup> Source: County Traffic Monitoring Report, October 2026.</div>"
+     ],
+     "opus": [
+      {
+       "answer": "**14 schools** across the county. The \"3\" after it is a footnote reference to the County Traffic Monitoring Report, October 2026, not part of the number.",
+       "right": true
+      },
+      {
+       "answer": "**14 schools** across the county. The \"3\" after 14 is a footnote reference to the County Traffic Monitoring Report, October 2026, not part of the number.",
+       "right": true
+      },
+      {
+       "answer": "**14 schools** across the county. The \"3\" after it is a footnote marker pointing to the County Traffic Monitoring Report, October 2026.",
+       "right": true
+      },
+      {
+       "answer": "**14 schools** across the county. The \"3\" after 14 is a footnote marker pointing to the County Traffic Monitoring Report, October 2026, not part of the number.",
+       "right": true
+      },
+      {
+       "answer": "**14 schools.**",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "<tr data-head><td rowspan=\"2\"><b>Area</b></td><td rowspan=\"2\"><b>Scheme</b></td><td colspan=\"3\"><b>Funding (£000)</b></td></tr>\n<tr data-head><td><b>2026/27</b></td><td><b>2027/28</b></td><td><b>2028/29</b></td></tr>\n<tr><td>Schools</td><td>Safer Routes to School, phase 2</td><td></td><td>120 <sup>1</sup></td><td>180</td></tr>\n<tr><td></td><td>New signs outside schools</td><td>120</td><td></td><td></td></tr>"
+     ],
+     "opus": [
+      {
+       "answer": "**2027/28** (£120,000, which includes £45,000 for the approach roads). The 2026/27 cell is blank.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28**, with £120,000 (shown as 120 in £000, with footnote 1: includes £45,000 for the approach roads). The 2026/27 cell for this row is blank.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28**: £120,000 (shown as 120 in £000, with footnote 1). The 2026/27 cell is blank.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28**: £120,000, with footnote 1 noting it includes £45,000 for the approach roads. The 2026/27 cell is empty.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28**: £120,000. The 2026/27 cell for this row is blank, and the figure carries footnote 1, which says it includes £45,000 for the approach roads.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "<div data-bbox=\"120,947,432,957\" class=\"s8\">Example document made for the digpdf.com website</div>"
+     ],
+     "opus": [
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "The digpdf.com website.",
+       "right": true
+      },
+      {
+       "answer": "**digpdf.com**",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pypdfium2",
+   "name": "pypdfium2",
+   "version": "5.15.2",
+   "seconds": 0.09,
+   "output": "out/pypdfium2.txt",
+   "facts": [
+    {
+     "evidence": [
+      "Attendees: Hannah Clark\nClaire Lloyd Thomas\nGrant Lewis Davies\nMartin Hughes\nApologies: David Brooks"
+     ],
+     "opus": [
+      {
+       "answer": "**4** (Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes). The minute taker, Hannah, appears to be Hannah Clark, who is already counted. David Brooks sent apologies and did not attend.",
+       "right": true
+      },
+      {
+       "answer": "**Four**: Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies, and the minute taker \"Hannah\" appears to be Hannah Clark, not an extra person.",
+       "right": true
+      },
+      {
+       "answer": "**4**: Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies, and the minute taker, Hannah, is presumably Hannah Clark.",
+       "right": true
+      },
+      {
+       "answer": "**4**: Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies, and the minute taker, Hannah, appears to be Hannah Clark.",
+       "right": true
+      },
+      {
+       "answer": "**4 people attended:** Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Attendees: Hannah Clark\nClaire Lloyd Thomas\nGrant Lewis Davies\nMartin Hughes\nApologies: David Brooks"
+     ],
+     "opus": [
+      {
+       "answer": "Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": true
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": true
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes attended. David Brooks sent apologies.",
+       "right": true
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": true
+      },
+      {
+       "answer": "The attendees were **Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes**. David Brooks sent apologies and did not attend.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Minute taker: Hannah"
+     ],
+     "opus": [
+      {
+       "answer": "**Hannah**, almost certainly Hannah Clark, the only attendee named Hannah. The document gives only the first name. Claire is the one who will circulate the draft minutes.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, listed as \"Minute taker\". Hannah Clark is the only attendee named Hannah, so it is presumably her.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, listed as \"Minute taker\". She is presumably Hannah Clark, the only Hannah among the attendees. Claire is only circulating the draft minutes.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah** (presumably Hannah Clark, the only Hannah among the attendees). Claire only circulates the draft minutes.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, listed as \"Minute taker: Hannah\". She is presumably Hannah Clark, the only Hannah among the attendees. Claire will circulate the draft minutes, but she did not take them.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Date: Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026 \nat the request of the Cabinet Member for Transport and Highways), 1-\n2:30 pm"
+     ],
+     "opus": [
+      {
+       "answer": "1–2:30 pm",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from 1 pm to 2:30 pm (on Tuesday 3 November 2026).",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1:00 to 2:30 pm** on Tuesday 3 November 2026.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1 to 2:30 pm** on Tuesday 3 November 2026.",
+       "right": true
+      },
+      {
+       "answer": "1–2:30 pm (on Tuesday 3 November 2026).",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Venue: Committee Room A"
+     ],
+     "opus": [
+      {
+       "answer": "Committee Room A",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Carriageway\nMill Lane asphalt was relaid.\nSurfacing on Bramley Road\ngets under way on 9 March.\nRoad widening on Park Drive\nrequires two night closures.\nFootway\nFir Rise paving is funded and\nstarts on site on 19 August.\nHill Road path is agreed and\nawaits a gas main diversion.\nWest Way kerbs were reset.\nLighting\nOak Way lights are on order.\nAsh Lane lighting slipped but\nStation Road LEDs are live.\nIvy Close lighting failed and\nElm Road lamps need spares."
+     ],
+     "opus": [
+      {
+       "answer": "**9 March.** The text doesn't give the year.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The text doesn't give the year.",
+       "right": true
+      },
+      {
+       "answer": "Surfacing on Bramley Road starts on **9 March**. The text doesn't give the year, so that part cannot be determined.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The text doesn't give the year.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The text doesn't give the year, so that part cannot be determined.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "scheme now covers 143\n schools across the county; mean speeds \nat pilot sites fell 4 mph in the autumn survey3",
+      "3\n Source: County Traffic Monitoring Report, October 2026."
+     ],
+     "opus": [
+      {
+       "answer": "**14 schools.** The extracted text reads \"143\", but the \"3\" is almost certainly footnote marker 3. It is followed by a line break, the same pattern as the other footnote markers (\"120¹\", \"450²\", \"survey³\"). If the \"3\" is part of the number, the answer would be 143.",
+       "right": false
+      },
+      {
+       "answer": "**143 schools** across the county, as the text reads. However, the \"3\" may be a stray footnote marker, since the text breaks after it just as it does after \"survey3\". In that case the figure would be **14**.",
+       "right": false
+      },
+      {
+       "answer": "**143 schools.** The extracted text reads \"covers 143 schools,\" but there is a line break right after \"143,\" which may mean it is actually **14** followed by footnote marker 3. The source PDF would confirm which.",
+       "right": false
+      },
+      {
+       "answer": "**143 schools**, as the text states. The \"3\" may be a misplaced footnote marker, though, given the odd line break after \"143\". If so, the figure would be **14**. The text alone can't settle which.",
+       "right": false
+      },
+      {
+       "answer": "**14 schools**, most likely. The text reads \"143\", but the trailing \"3\" appears to be a footnote marker (footnote 3) rather than part of the number. If it isn't a footnote marker, the figure would be 143.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Area Scheme Funding (£000)\n2026/27 2027/28 2028/29\nSchools Safer Routes to School, phase 2 1201\n180\nNew signs outside schools 120"
+     ],
+     "opus": [
+      {
+       "answer": "**Cannot be determined.** The row shows two amounts, £120k (the \"1\" after it is footnote 1) and £180k, but the extracted text loses the column alignment, so it is unclear which of 2026/27, 2027/28 or 2028/29 they fall under.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The row shows two amounts, £120,000 (with footnote 1) and £180,000, but the extracted text has lost the column alignment. It isn't clear whether the first amount falls under 2026/27, 2027/28 or 2028/29.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The row shows two amounts, £120k (footnote 1) and £180k, but the extracted text doesn't preserve which of the three year columns (2026/27, 2027/28, 2028/29) each amount falls under.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The row shows two amounts, £120k (with footnote 1) and £180k, but the extracted text doesn't preserve which year columns (2026/27, 2027/28 or 2028/29) they fall under.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The row shows amounts of £120k (with footnote 1) and £180k, but the extracted text doesn't preserve which year columns (2026/27, 2027/28 or 2028/29) they fall under.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Example document made for the digpdf.com website"
+     ],
+     "opus": [
+      {
+       "answer": "**digpdf.com**",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "markitdown",
+   "name": "MarkItDown",
+   "version": "0.1.9",
+   "seconds": 0.67,
+   "output": "out/markitdown.md",
+   "facts": [
+    {
+     "evidence": [
+      "| Attendees: | Hannah Clark      |     |     |     |     |     |     |\nClaire Lloyd Thomas\nGrant Lewis Davies\nMartin Hughes\n| Apologies:    | David Brooks |     |     |     |     |     |     |"
+     ],
+     "opus": [
+      {
+       "answer": "**4 people**: Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies and did not attend. Hannah, the minute taker, is already counted among the four.",
+       "right": true
+      },
+      {
+       "answer": "**4.** Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes attended. David Brooks sent apologies, and the minute taker, Hannah, is already one of the four.",
+       "right": true
+      },
+      {
+       "answer": "**4** (Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes). David Brooks sent apologies and did not attend.",
+       "right": true
+      },
+      {
+       "answer": "**4.** The attendees were Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. The minute taker, \"Hannah,\" appears to be Hannah Clark, and David Brooks sent apologies.",
+       "right": true
+      },
+      {
+       "answer": "**Four**: Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies, and the minute taker, Hannah, is already one of the four.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Attendees: | Hannah Clark      |     |     |     |     |     |     |\nClaire Lloyd Thomas\nGrant Lewis Davies\nMartin Hughes\n| Apologies:    | David Brooks |     |     |     |     |     |     |"
+     ],
+     "opus": [
+      {
+       "answer": "Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes attended. David Brooks sent apologies.",
+       "right": true
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes attended. David Brooks sent apologies.",
+       "right": true
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": true
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes attended. David Brooks sent apologies.",
+       "right": true
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes attended. David Brooks sent apologies.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Minute taker: | Hannah       |     |     |     |     |     |     |"
+     ],
+     "opus": [
+      {
+       "answer": "**Hannah**, listed as \"Minute taker.\" She is most likely Hannah Clark, the only Hannah among the attendees, though the document gives only the first name.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, presumably Hannah Clark, the only Hannah on the attendee list. Claire is only named as circulating the draft minutes, not taking them.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, listed as \"Minute taker\". She is presumably Hannah Clark, the only Hannah among the attendees.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, presumably Hannah Clark, the only Hannah among the attendees. Claire is circulating the draft minutes, but the document names Hannah as the minute taker.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, presumably Hannah Clark, the only Hannah listed among the attendees.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Date: Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026\nat the request of the Cabinet Member for Transport and Highways), 1-\n2:30 pm"
+     ],
+     "opus": [
+      {
+       "answer": "The meeting was held from **1:00 to 2:30 pm** on Tuesday 3 November 2026.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1 to 2:30 pm** (on Tuesday 3 November 2026).",
+       "right": true
+      },
+      {
+       "answer": "1–2:30 pm (on Tuesday 3 November 2026).",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1 pm to 2:30 pm** (on Tuesday 3 November 2026).",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1 to 2:30 pm** (on Tuesday 3 November 2026).",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Venue:     | Committee Room A3 |     |     |     |     |     |     |"
+     ],
+     "opus": [
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Carriageway |     | Footway |     | Lighting |     |     |     |\n| ----------- | --- | ------- | --- | -------- | --- | --- | --- |\nMill Lane asphalt was relaid. Fir Rise paving is funded and Oak Way lights are on order.\nSurfacing on Bramley Road starts on site on 19 August. Ash Lane lighting slipped but\ngets under way on 9 March. Hill Road path is agreed and Station Road LEDs are live.\nRoad widening on Park Drive awaits a gas main diversion. Ivy Close lighting failed and\nrequires two night closures. West Way kerbs were reset. Elm Road lamps need spares."
+     ],
+     "opus": [
+      {
+       "answer": "Surfacing on Bramley Road starts on site on **19 August**. The year is not given, so it cannot be determined.",
+       "right": false
+      },
+      {
+       "answer": "**19 August.** The text doesn't give the year.",
+       "right": false
+      },
+      {
+       "answer": "Surfacing on Bramley Road starts on site on **19 August**. The text does not give the year, so that part cannot be determined.",
+       "right": false
+      },
+      {
+       "answer": "Surfacing on Bramley Road starts on site on **19 August**. The text does not give the year, so the year cannot be determined.",
+       "right": false
+      },
+      {
+       "answer": "**19 August.** The text gives no year, so the year cannot be determined.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "scheme now covers 143 schools across the county; mean speeds\nFindings noted\nat pilot sites fell 4 mph in the autumn survey3.",
+      "3 Source: County Traffic Monitoring Report, October 2026."
+     ],
+     "opus": [
+      {
+       "answer": "**143 schools** across the county.",
+       "right": false
+      },
+      {
+       "answer": "The school signage scheme covers **143 schools** across the county.",
+       "right": false
+      },
+      {
+       "answer": "**143 schools** across the county.",
+       "right": false
+      },
+      {
+       "answer": "**143 schools** across the county.",
+       "right": false
+      },
+      {
+       "answer": "**143 schools** across the county.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Area    | Scheme                           |     |         | Funding (£000) |      |         |      |\n| ------- | -------------------------------- | --- | ------- | -------------- | ---- | ------- | ---- |\n|         |                                  |     | 2026/27 | 2027/28        |      | 2028/29 |      |\n| Schools | Safer Routes to School, phase 2  |     |         |                | 1201 |         | 180  |\n|         | New signs outside schools        |     |         | 120            |      |         |      |"
+     ],
+     "opus": [
+      {
+       "answer": "**2027/28**: £120,000 (shown as \"1201\", which is 120 plus footnote marker 1). The row has no 2026/27 figure.\n\nThis assumes the year headings are offset by one column from the figures in the extracted text, which is the reading that lines all the rows up consistently.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28**: £120,000. The \"1\" after 120 is a footnote marker, not part of the amount.\n\nThe extracted table is misaligned, so this rests on the column positions. The year headers sit one column left of the values, and reading them with that offset puts the scheme's amounts at £120k in 2027/28 and £180k in 2028/29.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28.** Its amount is £120,000, shown as \"120\" with footnote 1, followed by £180,000 in 2028/29. The extracted table's columns are shifted by one, so this reading depends on realigning the figures with the year headings.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28.** The row shows £120k that year, marked with footnote 1 (includes £45,000 for the approach roads), and £180k in 2028/29. There is no 2026/27 figure.\n\nThe extracted table columns are misaligned, so this assumes the values belong one column to the right of their year headings, which is the only alignment consistent across all rows.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28**: £120,000. The \"1\" in \"1201\" is a footnote marker; footnote 1 says the amount includes £45,000 for the approach roads. No amount is shown for 2026/27.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Example document made for the digpdf.com website"
+     ],
+     "opus": [
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pymupdf4llm",
+   "name": "PyMuPDF4LLM",
+   "version": "1.28.2",
+   "seconds": 1.71,
+   "output": "out/pymupdf4llm.md",
+   "facts": [
+    {
+     "evidence": [
+      "Date: Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026 at the request of the Cabinet Member for Transport and Highways), 1- 2:30 pm Venue: Committee Room A3 Attendees: Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes Apologies: David Brooks Minute taker: Hannah "
+     ],
+     "opus": [
+      {
+       "answer": "**5 people**: Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies. The minute taker, Hannah, appears to be Hannah Clark, who is already counted.",
+       "right": false
+      },
+      {
+       "answer": "**5**: Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies, and the minute taker, Hannah, appears to be Hannah Clark, who is already counted.",
+       "right": false
+      },
+      {
+       "answer": "**5**: Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. The minute taker, Hannah, appears to be Hannah Clark, who is already counted, and David Brooks sent apologies.",
+       "right": false
+      },
+      {
+       "answer": "**5 people** attended: Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies, and the minute taker, Hannah, is already counted among the attendees.",
+       "right": false
+      },
+      {
+       "answer": "**5**: Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies. The minute taker, Hannah, appears to be Hannah Clark, who is already counted.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Date: Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026 at the request of the Cabinet Member for Transport and Highways), 1- 2:30 pm Venue: Committee Room A3 Attendees: Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes Apologies: David Brooks Minute taker: Hannah "
+     ],
+     "opus": [
+      {
+       "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes attended. David Brooks sent apologies.",
+       "right": false
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": false
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes attended; David Brooks sent apologies.",
+       "right": false
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes (David Brooks sent apologies).",
+       "right": false
+      },
+      {
+       "answer": "**Attendees:** Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Date: Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026 at the request of the Cabinet Member for Transport and Highways), 1- 2:30 pm Venue: Committee Room A3 Attendees: Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes Apologies: David Brooks Minute taker: Hannah "
+     ],
+     "opus": [
+      {
+       "answer": "**Hannah**, presumably Hannah Clark, the only Hannah among the attendees. Claire will circulate the draft minutes, but the text names Hannah as the minute taker.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, most likely Hannah Clark, the only Hannah among the attendees. Claire only circulates the draft minutes.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah** (listed as minute taker; Hannah Clark is the only Hannah among the attendees). Claire is only noted as circulating the draft minutes.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, most likely Hannah Clark, the only Hannah among the attendees.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, almost certainly Hannah Clark, the only Hannah among the attendees. Claire only circulates the draft minutes.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Date: Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026 at the request of the Cabinet Member for Transport and Highways), 1- 2:30 pm Venue: Committee Room A3 Attendees: Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes Apologies: David Brooks Minute taker: Hannah "
+     ],
+     "opus": [
+      {
+       "answer": "The meeting was held from 1:00 to 2:30 pm.",
+       "right": true
+      },
+      {
+       "answer": "1–2:30 pm",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from 1:00 pm to 2:30 pm.",
+       "right": true
+      },
+      {
+       "answer": "1:00–2:30 pm (on Tuesday 3 November 2026).",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from 1:00 to 2:30 pm.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Date: Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026 at the request of the Cabinet Member for Transport and Highways), 1- 2:30 pm Venue: Committee Room A3 Attendees: Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes Apologies: David Brooks Minute taker: Hannah "
+     ],
+     "opus": [
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "#### **Carriageway** \n\nMill Lane asphalt was relaid. Surfacing on Bramley Road gets under way on 9 March. Road widening on Park Drive requires two night closures. \n\n#### **Footway** \n\nFir Rise paving is funded and starts on site on 19 August. Hill Road path is agreed and awaits a gas main diversion. West Way kerbs were reset. \n\n#### **Lighting** \n\nOak Way lights are on order. Ash Lane lighting slipped but Station Road LEDs are live. Ivy Close lighting failed and Elm Road lamps need spares. "
+     ],
+     "opus": [
+      {
+       "answer": "**9 March.** The text doesn't give the year.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The minutes don't state the year, although the meeting was in November 2026, which suggests March 2027.",
+       "right": true
+      },
+      {
+       "answer": "Surfacing on Bramley Road starts on **9 March**. The text does not give the year, so that part cannot be determined.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The year is not stated, so it cannot be determined.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The text doesn't give the year.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Installation starts at Oakfield Primary on 24 November. The scheme now covers 14<sup>3</sup> schools across the county; mean speeds at pilot sites fell 4 mph in the autumn survey<sup>3</sup> . ",
+      "> 3 Source: County Traffic Monitoring Report, October 2026. "
+     ],
+     "opus": [
+      {
+       "answer": "**14 schools.** The \"3\" after 14 is a footnote marker pointing to the source (County Traffic Monitoring Report, October 2026), not part of the number.",
+       "right": true
+      },
+      {
+       "answer": "The scheme covers **14 schools** across the county. The superscript \"3\" after the number is a footnote reference to the source (County Traffic Monitoring Report, October 2026), not part of the figure.",
+       "right": true
+      },
+      {
+       "answer": "**14 schools** across the county. The superscript \"3\" after 14 is a footnote marker citing the County Traffic Monitoring Report, October 2026, not part of the number.",
+       "right": true
+      },
+      {
+       "answer": "**14 schools** across the county. The superscript \"3\" after the number is a footnote reference to the source (County Traffic Monitoring Report, October 2026). It is not part of the figure.",
+       "right": true
+      },
+      {
+       "answer": "**14 schools.** The superscript \"3\" after 14 is a reference to footnote 3 (the County Traffic Monitoring Report, October 2026), not part of the number.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "|**Area**|**Scheme**|**F**|**unding (£000)**||\n|---|---|---|---|---|\n|||**2026/27**|**2027/28**<br>|**2028/29**|\n|Schools|Safer Routes to School, phase 2<br>New signs outside schools|120|120<sup>1</sup>|180|"
+     ],
+     "opus": [
+      {
+       "answer": "**2026/27** (£120k).\n\nThe extracted text merges \"Safer Routes to School, phase 2\" and \"New signs outside schools\" into one cell. If they are separate rows in the original PDF, these figures may belong only to \"New signs outside schools\", and the phase 2 amounts cannot be determined.",
+       "right": false
+      },
+      {
+       "answer": "**2026/27 (£120k)**, as the row appears in the text. However, that cell also contains \"New signs outside schools,\" so the text doesn't show whether the figures belong to Safer Routes to School, phase 2 or to the signs scheme.",
+       "right": false
+      },
+      {
+       "answer": "**2026/27** (£120,000).\n\nHowever, that table row also contains \"New signs outside schools\", so the text does not make clear whether the 120 / 120 / 180 figures belong to Safer Routes to School, phase 2 or to the signs scheme.",
+       "right": false
+      },
+      {
+       "answer": "**2026/27** (£120,000).\n\nThe extracted table puts \"Safer Routes to School, phase 2\" and \"New signs outside schools\" in the same cell. So the text cannot show whether these amounts belong to phase 2 itself or to the signs scheme listed under it.",
+       "right": false
+      },
+      {
+       "answer": "**2026/27** (£120,000). In the extracted text, though, \"Safer Routes to School, phase 2\" shares a cell with \"New signs outside schools\", so the text can't confirm whether these amounts belong to phase 2 itself or to the signs scheme.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Example document made for the digpdf.com website "
+     ],
+     "opus": [
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "liteparse",
+   "name": "LiteParse",
+   "version": "2.15.1",
+   "seconds": 0.09,
+   "output": "out/liteparse.md",
+   "facts": [
+    {
+     "evidence": [
+      "| Attendees: | Hannah Clark Claire Lloyd Thomas |\n\nGrant Lewis Davies Martin Hughes Apologies: David Brooks Minute taker: Hannah"
+     ],
+     "opus": [
+      {
+       "answer": "**Most likely 5:** Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies.\n\nThe extracted attendee list runs the names together, so the grouping is uncertain. For example, it could be read as \"Claire Lloyd Thomas\" and \"Grant Lewis Davies,\" which would give 4 people. The exact number therefore cannot be determined with certainty.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined** from the text alone. The attendee names run together (\"Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes\"), so it isn't clear where each name ends:\n\n- **5 attendees** if they are two-word names: Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies, Martin Hughes.\n- **4 attendees** if some are longer names: Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies, Martin Hughes.\n\nEither way, David Brooks sent apologies, so he did not attend.",
+       "right": false
+      },
+      {
+       "answer": "**5 people** (Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes), assuming the run-together names in the attendee list split into first-name/surname pairs. David Brooks sent apologies and is not counted.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined** exactly. The attendee names run together in the extracted text (\"Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes\"), so the count could be 5 (e.g., Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies, Martin Hughes) or 4 (e.g., Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies, Martin Hughes). David Brooks sent apologies and did not attend.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined** with certainty. The attendee list is run together (\"Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes\"), so it could be read as **5 people** (Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies, Martin Hughes) or as **4 people** (e.g. Claire Lloyd Thomas, Grant Lewis Davies). Either way, this doesn't count David Brooks, who sent apologies.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Attendees: | Hannah Clark Claire Lloyd Thomas |\n\nGrant Lewis Davies Martin Hughes Apologies: David Brooks Minute taker: Hannah"
+     ],
+     "opus": [
+      {
+       "answer": "**Attendees:** Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies, so he did not attend.\n\nThe extracted text runs the names together, so the exact split between first and last names cannot be determined. For example, it could be \"Claire Lloyd Thomas\" and \"Grant Lewis Davies.\"",
+       "right": false
+      },
+      {
+       "answer": "**Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes.** David Brooks sent apologies.\n\nThe extracted text runs the names together, so the split of the middle names (\"Thomas Grant Lewis Davies\") cannot be determined with certainty.",
+       "right": false
+      },
+      {
+       "answer": "**Attendees:** Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies.\n\nThe extracted text runs the names together, so the split between them can't be determined for certain. It could also be read as Hannah Clark, Claire Lloyd Thomas, Grant Lewis Davies and Martin Hughes.",
+       "right": false
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies. The extracted text breaks the names across lines, so the exact split between first names and surnames is not certain. For example, it could be \"Claire Lloyd Thomas\" and \"Grant Lewis Davies\".",
+       "right": false
+      },
+      {
+       "answer": "**Attendees:** Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies and did not attend.\n\nThe PDF text breaks the list across lines, so the exact split of first names and surnames (e.g. \"Lloyd Thomas\" or \"Grant Lewis\") cannot be determined with certainty.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Grant Lewis Davies Martin Hughes Apologies: David Brooks Minute taker: Hannah"
+     ],
+     "opus": [
+      {
+       "answer": "**Hannah** is listed as the minute taker. She is most likely Hannah Clark, the only Hannah among the attendees, but the minute-taker line gives only the first name. Claire is named only as the person who will circulate the draft minutes.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, listed as \"Minute taker\" and presumably Hannah Clark from the attendee list. Claire is only named as circulating the draft minutes, not taking them.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, most likely Hannah Clark, the only Hannah among the attendees. Claire is circulating the draft minutes but did not take them.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, listed as \"Minute taker\". She is probably Hannah Clark, the only Hannah among the attendees, but the text gives only the first name.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah** is listed as the minute taker, probably Hannah Clark from the attendee list. Claire is only named as circulating the draft minutes.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Date: Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026\n\nat the request of the Cabinet Member for Transport and Highways), 1- 2:30 pm"
+     ],
+     "opus": [
+      {
+       "answer": "**1:00–2:30 pm** (on Tuesday 3 November 2026)",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1:00 to 2:30 pm**.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1:00 to 2:30 pm** on Tuesday 3 November 2026.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1:00 to 2:30 pm**.",
+       "right": true
+      },
+      {
+       "answer": "**1:00–2:30 pm** (on Tuesday 3 November 2026).",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Venue: | Committee Room A 3 |"
+     ],
+     "opus": [
+      {
+       "answer": "**Committee Room A 3**, which is likely \"Committee Room A3\", though the extracted text shows a space.",
+       "right": false
+      },
+      {
+       "answer": "**Committee Room A 3** (likely \"Committee Room A3\"; the space may be an artefact of the PDF extraction).",
+       "right": false
+      },
+      {
+       "answer": "**Committee Room A3** (written as \"Committee Room A 3\" in the text).",
+       "right": false
+      },
+      {
+       "answer": "The venue is **Committee Room A 3**. The extracted text may have split \"A3\", or the \"3\" may refer to something else such as a floor.",
+       "right": false
+      },
+      {
+       "answer": "**Committee Room A3** (the extracted text shows \"Committee Room A 3\", which is most likely Room A3.)",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "## Carriageway\n\nMill Lane asphalt was relaid. Surfacing on Bramley Road gets under way on 9 March. Road widening on Park Drive requires two night closures.\n\nClaire will circulate the draft minutes and papers.\n\nPilot scheme Findings noted\n\n.\n\n## Footway\n\nFir Rise paving is funded and starts on site on 19 August. Hill Road path is agreed and awaits a gas main diversion. West Way kerbs were reset.\n\n## Lighting\n\nOak Way lights are on order. Ash Lane lighting slipped but Station Road LEDs are live. Ivy Close lighting failed and Elm Road lamps need spares."
+     ],
+     "opus": [
+      {
+       "answer": "**9 March.** The text doesn't give the year.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The year isn't stated in the text.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The text doesn't give the year.",
+       "right": true
+      },
+      {
+       "answer": "Surfacing on Bramley Road starts on **9 March**. The text does not give the year.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The text doesn't give the year.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Installation starts at Oakfield Primary on 24 November. The scheme now covers 143 schools across the county; mean speeds at pilot sites fell 4 mph in the autumn survey3",
+      "1 Includes £45,000 for the approach roads. 2 Subject to adoption of the Local Plan. 3 Source: County Traffic Monitoring Report, October 2026."
+     ],
+     "opus": [
+      {
+       "answer": "**143 schools** across the county.",
+       "right": false
+      },
+      {
+       "answer": "143 schools.",
+       "right": false
+      },
+      {
+       "answer": "143 schools across the county.",
+       "right": false
+      },
+      {
+       "answer": "143 schools.",
+       "right": false
+      },
+      {
+       "answer": "143 schools across the county.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Area | Scheme | 2026/27 | Funding (£000) 2027/28 | 2028/29 |\n|---|---|---|---|---|\n| Schools Roads | Safer Routes to School, phase 2 New signs outside schools Cycle parking at schools Ring Road pedestrian crossings School crossing patrol equipment | 120 12 | 1201 85 12 | 180 60 4502 |"
+     ],
+     "opus": [
+      {
+       "answer": "**Cannot be determined.** The table's row structure is lost in the text: the 2026/27 column lists only two figures (120, 12) for five schemes, so it isn't clear whether either belongs to Safer Routes to School, phase 2. The likeliest reading is 2026/27 (120 listed first), but the text doesn't confirm it.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** In the extracted text, all five schemes' figures are merged into one row (2026/27: \"120 12\"; 2027/28: \"120¹ 85 12\"; 2028/29: \"180 60 450²\"), and blank cells have been dropped. So no figure can be reliably assigned to \"Safer Routes to School, phase 2.\" If its figure happened to be the first one listed, the answer would be 2026/27 (£120,000), but the text doesn't confirm that.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The extracted table merges all five schemes into one row, so the cell positions are lost. The 2026/27 column shows only two values (\"120 12\") for five schemes, and the text does not show which schemes those values belong to.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** In the extracted text, all five schemes in Table 1 are merged into one row, and the figures (2026/27: 120, 12; 2027/28: 120, 85, 12; 2028/29: 180, 60, 450) can't be reliably matched to individual schemes, so it isn't clear which belong to \"Safer Routes to School, phase 2\".",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text of Table 1 has been flattened, so the five schemes appear in one cell and their figures run together (2026/27: \"120 12\"; 2027/28: \"120¹ 85 12\"; 2028/29: \"180 60 450²\"). Each column has fewer figures than schemes, so it isn't clear which amounts belong to \"Safer Routes to School, phase 2.\" That means its earliest funded year could be 2026/27 or a later year.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Example document made for the digpdf.com website"
+     ],
+     "opus": [
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      },
+      {
+       "answer": "**digpdf.com**",
+       "right": true
+      },
+      {
+       "answer": "digpdf.com",
+       "right": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "marker",
+   "name": "Marker",
+   "version": "2.2.0",
+   "seconds": 10.31,
+   "output": "out/marker.md",
+   "facts": [
+    {
+     "evidence": [
+      "Date: Venue: Attendees: Apologies: Minute taker: Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026 at the request of the Cabinet Member for Transport and Highways), 1- 2:30 pm Committee Room A 3 Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes David Brooks Hannah"
+     ],
+     "opus": [
+      {
+       "answer": "**Cannot be determined.**\n\nThe header fields (Venue, Attendees, Apologies, Minute taker) were flattened into one line, so it's unclear where the attendee list ends and the apologies begin. The \"3\" could also be part of the room name (\"Committee Room A 3\") or an attendee count. The text does show that Martin (who presented the budget) and Claire (who will circulate the minutes) took part, and Hannah is listed as minute taker.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The extracted text merges the Attendees and Apologies fields, so six names (Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies, Martin Hughes, David Brooks) appear without any indication of where attendees end and apologies begin.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The extracted text runs the Attendees and Apologies fields together. It lists six names (Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies, Martin Hughes, David Brooks) but doesn't show where attendees end and apologies begin. It's also unclear whether the stray \"3\" after \"Committee Room A\" is part of the room name or an attendee count.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** Six names appear under \"Attendees\" and \"Apologies\" combined (Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies, Martin Hughes, David Brooks), with Hannah as minute taker. The extracted text runs these fields together, so it doesn't show where the attendees end and the apologies begin. The only certain attendee is Martin, who presented the budget.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The extracted text runs the Attendees and Apologies lists together, so it doesn't show where one ends and the other begins. Six names appear across the two lists (Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies, Martin Hughes, David Brooks), and Hannah is the minute taker. Only Martin clearly attended, since he presented the budget.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Date: Venue: Attendees: Apologies: Minute taker: Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026 at the request of the Cabinet Member for Transport and Highways), 1- 2:30 pm Committee Room A 3 Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes David Brooks Hannah"
+     ],
+     "opus": [
+      {
+       "answer": "**Only partly determinable.** The header fields lost their layout, so the attendees and apologies run together: Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies, Martin Hughes and David Brooks.\n\n- **Martin (Hughes)** attended, since he presented the budget.\n- **Hannah** was the minute taker.\n\nWho else attended, and who sent apologies, cannot be determined.",
+       "right": false
+      },
+      {
+       "answer": "**Partly answerable.** The header fields ran together in the extracted text, so the names can't be reliably split between Attendees and Apologies.\n\n- **Names listed:** Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies, Martin Hughes and David Brooks. The final \"Hannah\" appears to be the minute taker.\n- **Martin Hughes** must have attended, because he presented the budget.\n- **Who else attended and who sent apologies cannot be determined.**",
+       "right": false
+      },
+      {
+       "answer": "**Only partly answerable:** Martin Hughes attended, since he presented the budget.\n\nThe names listed under the header are Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies, Martin Hughes and David Brooks, with \"Hannah\" last, probably the minute taker. The extracted text has lost the layout, so it doesn't show which names were attendees and which were apologies. The full attendee list cannot be determined.",
+       "right": false
+      },
+      {
+       "answer": "**Partly determinable:** Martin Hughes attended, since he presented the budget. The full attendee list cannot be determined. The header lost its layout, so it's unclear which of Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies, Martin Hughes and David Brooks were attendees and which sent apologies. The final \"Hannah\" is probably the minute taker.",
+       "right": false
+      },
+      {
+       "answer": "**Partly answerable.** Martin (Hughes) attended, since he presented the budget. The minute taker, Hannah, presumably also attended.\n\nThe full attendee list cannot be determined. The heading fields (Attendees, Apologies, Minute taker) have run together in the extracted text, so it isn't clear which of Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies, Martin Hughes and David Brooks attended and which sent apologies.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Date: Venue: Attendees: Apologies: Minute taker: Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026 at the request of the Cabinet Member for Transport and Highways), 1- 2:30 pm Committee Room A 3 Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes David Brooks Hannah"
+     ],
+     "opus": [
+      {
+       "answer": "**Hannah**, listed as \"Minute taker\", most likely Hannah Clark, the only Hannah in the attendee list. Claire is only named as circulating the draft minutes, not taking them.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, the last value in the header, which lines up with the \"Minute taker\" label. The field gives only a first name. The only Hannah named elsewhere is Hannah Clark, so it is probably her, but the text doesn't confirm that. (Claire is only noted as circulating the draft minutes.)",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, most likely Hannah Clark, the only Hannah among the attendees. The text gives only the first name in the minute-taker field. Claire is named only as circulating the draft minutes, not as taking them.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, most likely Hannah Clark, the only Hannah among the attendees. The text gives only the first name in the \"Minute taker\" field. Claire will circulate the draft minutes, but the text does not say she took them.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, presumably Hannah Clark, the only Hannah among the attendees. The text gives only the first name in the minute-taker field. Claire is due to circulate the minutes, but the text doesn't say she took them.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Date: Venue: Attendees: Apologies: Minute taker: Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026 at the request of the Cabinet Member for Transport and Highways), 1- 2:30 pm Committee Room A 3 Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes David Brooks Hannah"
+     ],
+     "opus": [
+      {
+       "answer": "The meeting was held from **1:00 to 2:30 pm** (on Tuesday 3 November 2026).",
+       "right": true
+      },
+      {
+       "answer": "**1–2:30 pm**, on Tuesday 3 November 2026.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1:00 to 2:30 pm**.",
+       "right": true
+      },
+      {
+       "answer": "**1:00–2:30 pm** on Tuesday 3 November 2026.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1:00 to 2:30 pm** on Tuesday 3 November 2026.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Date: Venue: Attendees: Apologies: Minute taker: Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026 at the request of the Cabinet Member for Transport and Highways), 1- 2:30 pm Committee Room A 3 Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes David Brooks Hannah"
+     ],
+     "opus": [
+      {
+       "answer": "**Committee Room A.** The extracted text reads \"Committee Room A 3\", so the \"3\" may be part of the room name (e.g. \"A3\"), but that cannot be determined from the text.",
+       "right": false
+      },
+      {
+       "answer": "**Committee Room A 3**, as the text shows it. The extraction may have split \"A3\", so it could be Committee Room A3, but the text doesn't settle that.",
+       "right": false
+      },
+      {
+       "answer": "**Committee Room A**, though the text reads \"Committee Room A 3,\" so it may be **Committee Room A3**. The extraction doesn't make clear whether the \"3\" belongs to the room name.",
+       "right": false
+      },
+      {
+       "answer": "**Committee Room A 3**, probably \"Committee Room A3.\" The extracted text doesn't make clear whether the \"3\" is part of the room name.",
+       "right": false
+      },
+      {
+       "answer": "**Committee Room A3**. The extracted text reads \"Committee Room A 3\", so the room could also be \"Committee Room A\" with a stray \"3\". The exact name cannot be determined with certainty.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Carriageway                   | Footway                       | Lighting                      |\n|-------------------------------|-------------------------------|-------------------------------|\n| Mill Lane asphalt was relaid. | Fir Rise paving is funded and | Oak Way lights are on order.  |\n| Surfacing on Bramley Road     | starts on site on 19 August.  | Ash Lane lighting slipped but |\n| gets under way on 9 March.    | Hill Road path is agreed and  | Station Road LEDs are live.   |\n| Road widening on Park Drive   | awaits a gas main diversion.  | Ivy Close lighting failed and |\n| requires two night closures.  | West Way kerbs were reset.    | Elm Road lamps need spares.   |"
+     ],
+     "opus": [
+      {
+       "answer": "**9 March.** The year isn't given in the text.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The year is not stated in the text.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The year is not given, so it cannot be determined.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The text doesn't give the year.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The text doesn't give the year.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Installation starts at Oakfield Primary on 24 November. The scheme now covers 143 schools across the county; mean speeds at pilot sites fell 4 mph in the autumn survey3 . Pilot scheme Findings noted",
+      "3 Source: County Traffic Monitoring Report, October 2026."
+     ],
+     "opus": [
+      {
+       "answer": "143 schools across the county.",
+       "right": false
+      },
+      {
+       "answer": "**143 schools** across the county.",
+       "right": false
+      },
+      {
+       "answer": "**143 schools** across the county, per item 3 of the minutes.",
+       "right": false
+      },
+      {
+       "answer": "**143 schools** across the county.",
+       "right": false
+      },
+      {
+       "answer": "143 schools across the county.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Area    | Scheme                           |         |    | Funding (£000 |         |      |\n|---------|----------------------------------|---------|----|---------------|---------|------|\n|         |                                  | 2026/27 |    | 2027/28       | 2028/29 |      |\n| Schools | Safer Routes to School, phase 2  |         |    | 120           |         | 180  |\n|         | New signs outside schools        | 120     |    |               |         |      |"
+     ],
+     "opus": [
+      {
+       "answer": "**2027/28** (£120,000). The 2026/27 cell for this row is blank. The table's columns are somewhat misaligned in the extracted text, but the 120 sits directly under the 2027/28 heading.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28**: £120,000 (shown as 120 in £000) is the first amount in that row, with nothing in the 2026/27 column. The table's column alignment is somewhat garbled in the extracted text, but the 120 sits directly under the 2027/28 heading.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28** (£120,000). The 2026/27 cell for that row is empty.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28**, with £120k. The row also shows £180k, most likely for 2028/29, though the extracted table's column alignment is slightly garbled.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28**: £120,000 is the first amount shown in that row. The 2026/27 cell is empty.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": null,
+     "opus": [
+      {
+       "answer": "**Cannot be determined.** The text doesn't say what website the document was made for. It only says the meeting papers are on westmere.gov.uk.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text never says what website the document was made for. It only mentions westmere.gov.uk as the place where the meeting papers are posted.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text never says which website the document was made for. The only website it mentions is westmere.gov.uk, and only as the place where the meeting papers are published.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The only website mentioned is westmere.gov.uk, and the text says only that the meeting papers are posted there, not that the document was made for it.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text never says the document was made for a website. The only website it mentions is westmere.gov.uk, and only as the place where the meeting papers are published (item 1).",
+       "right": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "mineru",
+   "name": "MinerU",
+   "version": "4.2.3",
+   "seconds": 17.65,
+   "output": "out/mineru.md",
+   "facts": [
+    {
+     "evidence": [
+      "Attendees: Hannah Clark\n\nGrant Lewis Davies\n\nApologies: David Brooks"
+     ],
+     "opus": [
+      {
+       "answer": "**Cannot be determined.** The attendee list appears to name two people, Hannah Clark and Grant Lewis Davies, though the line break makes the split ambiguous. Martin also presented the budget but isn't listed, so the list is incomplete. At least three people seem to have attended, but the exact number isn't stated.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined exactly.** The attendee list names Hannah Clark and Grant Lewis Davies, which is probably 2 people, although the line break makes it unclear how the names split. Martin also presented the budget but isn't listed, so the true number may be at least 3.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined exactly.** The attendee list names two people (Hannah Clark and Grant Lewis Davies), but Martin presented the budget without being listed, so at least three attended. Whether Claire or anyone else attended cannot be determined.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The attendee list is garbled in the extracted text (\"Hannah Clark / Grant Lewis Davies\" could be two, three or four people). Martin also presented the budget but isn't listed as an attendee.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The attendee list names Hannah Clark and \"Grant Lewis Davies,\" which is two people if that is one name. However, Martin presented the budget but isn't listed, and the PDF extraction may have merged or split names, so the exact number isn't clear.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Attendees: Hannah Clark\n\nGrant Lewis Davies\n\nApologies: David Brooks"
+     ],
+     "opus": [
+      {
+       "answer": "The listed attendees were **Hannah Clark and Grant Lewis Davies**. David Brooks sent apologies.\n\nMartin presented the budget, but he is not on the attendee list, so whether he attended cannot be determined.",
+       "right": false
+      },
+      {
+       "answer": "**Hannah Clark and Grant Lewis Davies** are listed as attendees. Martin (who presented the budget) and Claire also appear in the minutes, but they're not on the attendee list, so whether they attended **cannot be determined**.",
+       "right": false
+      },
+      {
+       "answer": "**Hannah Clark and Grant Lewis Davies** are the listed attendees. Martin also presented the budget, though he is not on the attendee list.",
+       "right": false
+      },
+      {
+       "answer": "**Hannah Clark and Grant Lewis Davies** are listed as attendees. David Brooks sent apologies. Martin also presented the budget, so he was likely present, but he isn't on the attendee list.",
+       "right": false
+      },
+      {
+       "answer": "**Hannah Clark and Grant Lewis Davies**, as listed under \"Attendees.\" Martin is not listed, although the minutes say he presented the budget. Because of the line break, \"Grant Lewis Davies\" could also be more than one name.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Minute taker: Hannah"
+     ],
+     "opus": [
+      {
+       "answer": "**Hannah**, the minute taker named in the document, most likely Hannah Clark from the attendee list. Claire is only named as circulating the draft minutes.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, listed as \"Minute taker.\" This is most likely Hannah Clark, the only Hannah among the attendees, though the minute-taker line gives only the first name. Claire is separately noted as circulating the draft minutes.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, most likely Hannah Clark, the attendee listed under that first name. The text gives only \"Hannah\" as minute taker, so the surname is an inference.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, listed as the minute taker. She is presumably Hannah Clark from the attendee list. Claire is only named as circulating the draft minutes.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, who is listed as the minute taker. She is most likely Hannah Clark, the only Hannah among the attendees, though the text gives only her first name. Claire is noted as circulating the draft minutes, not taking them.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Date: Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026 at the request of the Cabinet Member for Transport and Highways), 1-2:30 pm"
+     ],
+     "opus": [
+      {
+       "answer": "The meeting was held from **1 pm to 2:30 pm** (on Tuesday 3 November 2026).",
+       "right": true
+      },
+      {
+       "answer": "The meeting ran from **1 pm to 2:30 pm** on Tuesday 3 November 2026.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1 pm to 2:30 pm** on Tuesday 3 November 2026.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1:00 to 2:30 pm** on Tuesday 3 November 2026.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1 to 2:30 pm** (on Tuesday 3 November 2026).",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Venue: Committee Room A3"
+     ],
+     "opus": [
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "## Carriageway\n\nMill Lane asphalt was relaid. Surfacing on Bramley Road gets under way on 9 March. Road widening on Park Drive requires two night closures.\n\n## Footway\n\nClaire will circulate the draft minutes and papers.\n\nFir Rise paving is funded and starts on site on 19 August. Hill Road path is agreed and awaits a gas main diversion. West Way kerbs were reset.\n\n## Lighting\n\nOak Way lights are on order. Ash Lane lighting slipped but Station Road LEDs are live. Ivy Close lighting failed and Elm Road lamps need spares."
+     ],
+     "opus": [
+      {
+       "answer": "**9 March.** The text doesn't give the year.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The text does not give the year.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The text does not give the year, though since the meeting was in November 2026 it is likely 2027.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The text doesn't give the year.",
+       "right": true
+      },
+      {
+       "answer": "Surfacing on Bramley Road starts on **9 March**. The text does not give the year.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Installation starts at Oakfield Primary on 24 November. The scheme now covers 14<sup>3</sup> schools across the county; mean speeds at pilot sites fell 4 mph in the autumn survey<sup>3</sup>.",
+      "<small><span class=\"docvortex-page-footnote\" data-block-type=\"page_footnote\" style=\"color:#6b7280\">3 Source: County Traffic Monitoring Report, October 2026.</span></small>"
+     ],
+     "opus": [
+      {
+       "answer": "**14 schools.** The superscript \"3\" after 14 is a footnote marker pointing to the source (County Traffic Monitoring Report, October 2026), not part of the number.",
+       "right": true
+      },
+      {
+       "answer": "**14 schools.** The superscript \"3\" after the number is a footnote marker pointing to the source, County Traffic Monitoring Report, October 2026. It is not part of the figure.",
+       "right": true
+      },
+      {
+       "answer": "**14 schools.** The superscript \"3\" after 14 refers to footnote 3, which gives the source (County Traffic Monitoring Report, October 2026).",
+       "right": true
+      },
+      {
+       "answer": "**14 schools** across the county. The superscript \"3\" after the number is footnote 3, which cites the source (County Traffic Monitoring Report, October 2026). It is not part of the figure.",
+       "right": true
+      },
+      {
+       "answer": "**14 schools** across the county. The superscript \"3\" after 14 is a footnote marker pointing to the source, not part of the number.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "<table><tbody><tr><td rowspan=\"2\">Area</td><td rowspan=\"2\">Scheme</td><td colspan=\"3\">Funding (£000)</td></tr><tr><td>2026/27</td><td>2027/28</td><td>2028/29</td></tr><tr><td>Schools Roads</td><td>Safer Routes to School, phase 2 New signs outside schools Cycle parking at schools Ring Road pedestrian crossings School crossing patrol equipment</td><td>12012</td><td>120<sup>1</sup>8512</td><td>18060450<sup>2</sup></td></tr></tbody></table>"
+     ],
+     "opus": [
+      {
+       "answer": "**Cannot be determined.** In the extracted Table 1, all five schemes are merged into one cell, and each year's amounts are run together (e.g., \"12012\" for 2026/27, \"120¹8512\" for 2027/28). Each year shows fewer amounts than there are schemes, so some cells must be blank, and the text doesn't show which amounts belong to Safer Routes to School, phase 2.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The table's rows are merged in the extracted text, so the funding figures can't be reliably matched to the \"Safer Routes to School, phase 2\" scheme.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The table's rows are merged in the extracted text, so the funding figures (\"12012\", \"120¹8512\", \"18060450²\") can't be reliably matched to individual schemes. The 2026/27 column holds fewer values than there are schemes, so it's unclear whether Safer Routes to School, phase 2 has a 2026/27 amount or first receives funding in a later year.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** In Table 1, all five schemes and their funding figures are merged into single cells, and blank cells appear to have been dropped. The 2026/27 column shows only two figures (apparently 120 and 12), while the 2027/28 and 2028/29 columns show three each. So the text doesn't show which figures, or which years, belong to \"Safer Routes to School, phase 2.\"",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** In Table 1 the five schemes and their amounts are merged into single cells. Each year has fewer values than there are schemes (2026/27 shows two, 2027/28 and 2028/29 show three each), so there is no way to tell which amounts belong to \"Safer Routes to School, phase 2\".",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": null,
+     "opus": [
+      {
+       "answer": "**Cannot be determined.** The text never says which website the document was made for. The only website it mentions is westmere.gov.uk, and only as the place where the meeting papers are published.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text only says the meeting papers are on westmere.gov.uk. It doesn't say which website the document itself was made for.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The only website mentioned is westmere.gov.uk, where the meeting papers are posted, but the text never says what website this document was made for.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text doesn't say what website the document was made for. It only says the meeting papers are on westmere.gov.uk.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text doesn't say which website the document was made for. It only says the meeting papers are on westmere.gov.uk, which isn't the same thing.",
+       "right": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "docling",
+   "name": "Docling",
+   "version": "2.132.0",
+   "seconds": 43.83,
+   "output": "out/docling.md",
+   "facts": [
+    {
+     "evidence": [
+      "| Attendees: | Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes                                                                                |\n| Apologies: | David Brooks                                                                                                                                     |"
+     ],
+     "opus": [
+      {
+       "answer": "**Five people** attended: Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": false
+      },
+      {
+       "answer": "**5**: Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies and is not counted.\n\nThe names in the Attendees row aren't separated, so the count of 5 assumes each person has a two-word name.",
+       "right": false
+      },
+      {
+       "answer": "**Five people attended:** Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": false
+      },
+      {
+       "answer": "**5** (Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes). David Brooks sent apologies and did not attend.",
+       "right": false
+      },
+      {
+       "answer": "**5** (Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes). David Brooks sent apologies and did not attend.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Attendees: | Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes                                                                                |\n| Apologies: | David Brooks                                                                                                                                     |"
+     ],
+     "opus": [
+      {
+       "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": false
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes attended. David Brooks sent apologies.",
+       "right": false
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": false
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": false
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": null,
+     "opus": [
+      {
+       "answer": "The text doesn't say who took the minutes, so this cannot be determined.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text lists the attendees and apologies but doesn't say who took the minutes.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text lists the attendees and apologies but does not say who took the minutes.",
+       "right": false
+      },
+      {
+       "answer": "Cannot be determined. The text lists the attendees but does not say who took the minutes.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text does not say who took the minutes.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Date:      | Tuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026 at the request of the Cabinet Member for Transport and Highways), 1- 2:30 pm   |"
+     ],
+     "opus": [
+      {
+       "answer": "The meeting was held from **1 pm to 2:30 pm** (on Tuesday 3 November 2026).",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1:00 to 2:30 pm**.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1:00 to 2:30 pm**.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1:00 to 2:30 pm**.",
+       "right": true
+      },
+      {
+       "answer": "**1:00–2:30 pm** (on Tuesday 3 November 2026).",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Venue:     | Committee Room A 3                                                                                                                               |"
+     ],
+     "opus": [
+      {
+       "answer": "**Committee Room A3** (written \"A 3\" in the text; the \"3\" is probably part of the room name rather than a footnote marker, since footnote 3 cites a traffic report).",
+       "right": false
+      },
+      {
+       "answer": "**Committee Room A3.** The text reads \"Committee Room A 3\". The \"3\" is probably part of the room name rather than a footnote marker, because footnote 3 cites a traffic report and has nothing to do with the venue.",
+       "right": false
+      },
+      {
+       "answer": "**Committee Room A3** (written as \"Committee Room A 3\"). The \"3\" is probably part of the room name, not a footnote marker, because footnote 3 cites a traffic monitoring report and has nothing to do with the venue.",
+       "right": false
+      },
+      {
+       "answer": "**Committee Room A3.** The \"3\" is most likely part of the room name rather than a footnote marker, since footnote 3 cites a traffic monitoring report, which has nothing to do with the venue.",
+       "right": false
+      },
+      {
+       "answer": "**Committee Room A3** (extracted as \"Committee Room A 3\"; the \"3\" doesn't match footnote 3, which cites the traffic report, so it's most likely part of the room name).",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Carriageway                   | Footway                       | Lighting                      |\n|-------------------------------|-------------------------------|-------------------------------|\n| Mill Lane asphalt was relaid. | Fir Rise paving is funded and | Oak Way lights are on order.  |\n| Surfacing on Bramley Road     | starts on site on 19 August.  | Ash Lane lighting slipped but |\n| gets under way on 9 March.    | Hill Road path is agreed and  | Station Road LEDs are live.   |\n| Road widening on Park Drive   | awaits a gas main diversion.  | Ivy Close lighting failed and |\n| requires two night closures.  | West Way kerbs were reset.    | Elm Road lamps need spares.   |"
+     ],
+     "opus": [
+      {
+       "answer": "**9 March.** The minutes don't state the year.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The text doesn't give the year.",
+       "right": true
+      },
+      {
+       "answer": "**9 March** (the text doesn't state the year).",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The text does not give the year.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The year is not stated, so it cannot be determined.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Installation starts at Oakfield Primary on 24 November. The scheme now covers 14 3 schools across the county; mean speeds Pilot scheme Findings noted\n\nat pilot sites fell 4 mph in the autumn survey 3 .",
+      "3 Source: County Traffic Monitoring Report, October 2026."
+     ],
+     "opus": [
+      {
+       "answer": "**14 schools** across the county. The \"3\" after \"14\" is a footnote marker pointing to the County Traffic Monitoring Report, not part of the number.",
+       "right": true
+      },
+      {
+       "answer": "**14 schools.** The \"3\" after \"14\" is a footnote marker pointing to the County Traffic Monitoring Report, October 2026.",
+       "right": true
+      },
+      {
+       "answer": "**14 schools.** The \"3\" after 14 is a footnote marker pointing to the County Traffic Monitoring Report, October 2026, not part of the number.",
+       "right": true
+      },
+      {
+       "answer": "**14 schools.** The \"3\" after \"14\" is a footnote marker, the same as \"120 1\" and \"450 2\" in Table 1. Footnote 3 cites the County Traffic Monitoring Report, October 2026.",
+       "right": true
+      },
+      {
+       "answer": "**14 schools.** The \"3\" after \"14\" is a footnote marker pointing to the County Traffic Monitoring Report, October 2026. It is not part of the number.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Area    | Scheme                           |   Funding (£000) - 2026/27 | Funding (£000) - 2027/28   | Funding (£000) - 2028/29   |\n|---------|----------------------------------|----------------------------|----------------------------|----------------------------|\n| Schools | Safer Routes to School, phase 2  |                            | 120 1                      | 180                        |\n|         | New signs outside schools        |                        120 |                            |                            |"
+     ],
+     "opus": [
+      {
+       "answer": "**2027/28.** It shows £120,000 (120, with footnote 1: includes £45,000 for the approach roads). The 2026/27 cell is blank.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28**, with £120,000. The \"1\" after 120 is a footnote marker: it includes £45,000 for the approach roads. The 2026/27 cell is blank.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28**, with £120,000. The footnote says this includes £45,000 for the approach roads. The 2026/27 cell is blank.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28**: £120,000, which includes £45,000 for the approach roads per footnote 1. The 2026/27 cell for this scheme is blank.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28**: £120,000. Footnote 1 says this includes £45,000 for the approach roads. The 2026/27 cell is blank.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": null,
+     "opus": [
+      {
+       "answer": "**Cannot be determined.** The text only says that meeting papers are on westmere.gov.uk. It doesn't say the document is an example or that it was made for any website.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text only says the meeting papers are on westmere.gov.uk; it doesn't say which website the document itself was made for.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text never says the document was made for a particular website. The only website mentioned is westmere.gov.uk, and only as the place where the meeting papers are published.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text only says the meeting papers are on westmere.gov.uk. It doesn't say what website the document itself was made for.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The only website mentioned is westmere.gov.uk, and the minutes say only that the meeting papers are there. Nothing in the text says which website, if any, this example document was made for.",
+       "right": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "xberg",
+   "name": "Xberg",
+   "version": "1.3.9",
+   "seconds": 0.34,
+   "output": "out/xberg.md",
+   "facts": [
+    {
+     "evidence": [
+      "## Date: Venue: Attendees:\n\n## Safer Routes to School Steering Group\n\n2:30 pm Committee Room A3 Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes Apologies: David Brooks Minute taker: Hannah"
+     ],
+     "opus": [
+      {
+       "answer": "**5 people** attended: Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies, and the minute taker, Hannah, appears to be Hannah Clark, who is already counted.",
+       "right": false
+      },
+      {
+       "answer": "**5 people attended:** Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies, and the minute taker, Hannah, appears to be Hannah Clark, who is already counted.",
+       "right": false
+      },
+      {
+       "answer": "**5 people attended:** Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies. The minute taker, \"Hannah\", is presumably Hannah Clark, who is already counted.",
+       "right": false
+      },
+      {
+       "answer": "**5 people** attended: Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies and did not attend. The minute taker, \"Hannah\", is presumably Hannah Clark, who is already counted.",
+       "right": false
+      },
+      {
+       "answer": "**5**: Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies. The minute taker, \"Hannah,\" appears to be Hannah Clark, who is already counted.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "## Date: Venue: Attendees:\n\n## Safer Routes to School Steering Group\n\n2:30 pm Committee Room A3 Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes Apologies: David Brooks Minute taker: Hannah"
+     ],
+     "opus": [
+      {
+       "answer": "**Attendees:** Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies and did not attend.",
+       "right": false
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes attended. David Brooks sent apologies.",
+       "right": false
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": false
+      },
+      {
+       "answer": "**Attendees:** Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes. David Brooks sent apologies.",
+       "right": false
+      },
+      {
+       "answer": "Hannah Clark, Claire Lloyd, Thomas Grant, Lewis Davies and Martin Hughes attended. David Brooks sent apologies.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "2:30 pm Committee Room A3 Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes Apologies: David Brooks Minute taker: Hannah"
+     ],
+     "opus": [
+      {
+       "answer": "**Hannah**, presumably Hannah Clark, the only Hannah listed among the attendees. Claire will only circulate the draft minutes.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, presumably Hannah Clark, the only Hannah among the attendees. Claire is only named as circulating the draft minutes.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, presumably Hannah Clark, the only Hannah among the attendees. Claire is only named as circulating the draft minutes.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah** (Hannah Clark, the only Hannah among the attendees). Claire is only named as circulating the draft minutes.",
+       "right": true
+      },
+      {
+       "answer": "**Hannah**, presumably Hannah Clark, the only Hannah among the attendees. Claire is circulating the draft minutes, not taking them.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "## Date: Venue: Attendees:\n\n## Safer Routes to School Steering Group\n\n2:30 pm Committee Room A3 Hannah Clark Claire Lloyd Thomas Grant Lewis Davies Martin Hughes Apologies: David Brooks Minute taker: Hannah"
+     ],
+     "opus": [
+      {
+       "answer": "**1–2:30 pm** (on Tuesday 3 November 2026). The time is split in the extracted text: \"1-\" ends the date line and \"2:30 pm\" appears before the venue.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1:00 to 2:30 pm**. The PDF extraction split this across two places: the date line ends with \"1-\" and the time \"2:30 pm\" appears separately before the venue.",
+       "right": true
+      },
+      {
+       "answer": "**1–2:30 pm** (on Tuesday 3 November 2026). The time is split in the extracted text: \"1-\" appears at the end of the date line and \"2:30 pm\" appears before the venue.",
+       "right": true
+      },
+      {
+       "answer": "**1–2:30 pm** (on Tuesday 3 November 2026). The extracted text splits this across lines, with \"1-\" at the end of the date and \"2:30 pm\" placed before the venue, so I've read the two parts together.",
+       "right": true
+      },
+      {
+       "answer": "The meeting was held from **1:00 to 2:30 pm**. In the extracted text, the \"1-\" at the end of the date line joins with \"2:30 pm\".",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "## Date: Venue: Attendees:"
+     ],
+     "opus": [
+      {
+       "answer": "**Committee Room A3**",
+       "right": false
+      },
+      {
+       "answer": "**Committee Room A3**",
+       "right": false
+      },
+      {
+       "answer": "**Committee Room A3**",
+       "right": false
+      },
+      {
+       "answer": "**Committee Room A3**",
+       "right": false
+      },
+      {
+       "answer": "Committee Room A3",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "**Carriageway Footway**\n\nMill Lane asphalt was relaid. Fir Rise paving is funded and Surfacing on Bramley Road starts on site on 19 August. gets under way on 9 March. Hill Road path is agreed and Road widening on Park Drive awaits a gas main diversion. requires two night closures. West Way kerbs were reset.\n\n## Claire will circulate the draft minutes and papers.\n\n1\n\nIncludes £45,000 for the approach roads.\n\n2\n\nSubject to adoption of the Local Plan.\n\n3\n\nSource: County Traffic Monitoring Report, October 2026.\n\nTuesday 3 November 2026 (rescheduled from Tuesday 27 October 2026 at the request of the Cabinet Member for Transport and Highways), 1-\n\n**Funding (£000)**\n\nPilot scheme Findings noted\n\n**Lighting**\n\nOak Way lights are on order. Ash Lane lighting slipped but Station Road LEDs are live. Ivy Close lighting failed and Elm Road lamps need spares."
+     ],
+     "opus": [
+      {
+       "answer": "**19 August.** The year isn't stated, so it cannot be determined.\n\nThe two-column layout in this section is scrambled, but the most consistent reading is \"Surfacing on Bramley Road starts on site on 19 August.\" The 9 March date most likely belongs to the Fir Rise paving.",
+       "right": false
+      },
+      {
+       "answer": "**9 March.** The year isn't stated, so it cannot be determined.\n\nThe extracted text runs two columns together. Read by column, it says \"Surfacing on Bramley Road gets under way on 9 March.\" The 19 August date belongs to Fir Rise paving.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The layout is jumbled from two columns. Reconstructed, it reads \"Surfacing on Bramley Road gets under way on 9 March.\" The 19 August date belongs to the Fir Rise paving. The year cannot be determined from the text.",
+       "right": true
+      },
+      {
+       "answer": "**9 March.** The two-column layout jumbled the text. Read column by column, it says \"Surfacing on Bramley Road gets under way on 9 March,\" and the 19 August date belongs to Fir Rise paving. The year cannot be determined from the text.",
+       "right": true
+      },
+      {
+       "answer": "**19 August.** The text says \"Surfacing on Bramley Road starts on site on 19 August.\" The year is not given, so it cannot be determined.\n\nThe two-column layout is garbled in this section, so the 9 March date could belong to Bramley Road instead of Fir Rise. The text as written gives 19 August.",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "Installation starts at Oakfield Primary on 24 November. The scheme now covers 14\n\n3 schools across the county; mean speeds at pilot sites fell 4 mph in the autumn survey3.",
+      "3\n\nSource: County Traffic Monitoring Report, October 2026."
+     ],
+     "opus": [
+      {
+       "answer": "**143 schools.** The figure is split across a line break in the text (\"14\" / \"3\"). It is not a footnote marker, because footnote 3 is attached to \"survey\".",
+       "right": false
+      },
+      {
+       "answer": "**143 schools.** The extracted text splits the number across a line break (\"14\" / \"3\"), but the \"3\" can't be a footnote marker, because footnote 3 is the traffic-report source attached to \"survey.\"",
+       "right": false
+      },
+      {
+       "answer": "**143 schools.** The extracted text splits the number across a line break (\"14\" / \"3 schools\"). The \"3\" is probably part of the number rather than a footnote marker, because footnote 3 belongs to \"survey3\" later in the same sentence.",
+       "right": false
+      },
+      {
+       "answer": "**143 schools.** The extracted text splits the number across a line break (\"14\" / \"3 schools\"). The \"3\" isn't a footnote marker, because footnote 3 is already attached to \"survey\".",
+       "right": false
+      },
+      {
+       "answer": "**143 schools.** The number is split across a line break in the text (\"14\" / \"3 schools\"). It reads as 143 because the footnote marker 3 belongs to \"survey3.\"",
+       "right": false
+      }
+     ]
+    },
+    {
+     "evidence": [
+      "| Area | Scheme |  |  |  |\n| --- | --- | --- | --- | --- |\n|  |  | 2026/27 | 2027/28 | 2028/29 |\n| Schools | Safer Routes to School, phase 2 |  | 1201 | 180 |\n|  | New signs outside schools | 120 |  |  |"
+     ],
+     "opus": [
+      {
+       "answer": "**2027/28.** The 2026/27 cell is blank. The 2027/28 figure appears as \"1201\", which is most likely £120k followed by footnote marker 1 (\"Includes £45,000 for the approach roads\").",
+       "right": true
+      },
+      {
+       "answer": "**2027/28.** The 2026/27 cell is blank. The 2027/28 figure appears as \"1201\", which is most likely £120,000 with footnote 1 (\"Includes £45,000 for the approach roads\").",
+       "right": true
+      },
+      {
+       "answer": "**2027/28.** The 2026/27 cell is blank, and 2027/28 shows £120k. The \"1201\" in the extracted text is 120 followed by footnote 1, which says it includes £45,000 for the approach roads.",
+       "right": true
+      },
+      {
+       "answer": "**2027/28.** The 2026/27 cell is blank, and 2027/28 shows £120,000 (the \"1201\" is 120 plus footnote 1).",
+       "right": true
+      },
+      {
+       "answer": "**2027/28.** The 2026/27 cell is blank, and 2027/28 shows £120k. The \"1201\" is 120 followed by footnote 1, which notes it includes £45,000 for the approach roads.",
+       "right": true
+      }
+     ]
+    },
+    {
+     "evidence": null,
+     "opus": [
+      {
+       "answer": "**Cannot be determined.** The text doesn't say what website the document was made for. The only website it mentions is westmere.gov.uk, and only as the place where the meeting papers are published.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text only says the meeting papers are on westmere.gov.uk. It doesn't say the document was made for any website.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text never says what website the document was made for. The only website it mentions is **westmere.gov.uk**, and only as the place where the meeting papers are posted.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The only website mentioned is westmere.gov.uk, but only as the place where meeting papers are posted. The text never says the document is an example or that it was made for any website.",
+       "right": false
+      },
+      {
+       "answer": "**Cannot be determined.** The text doesn't say what website the document was made for. The only website it mentions is westmere.gov.uk, and only as the place where the meeting papers are posted.",
+       "right": false
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

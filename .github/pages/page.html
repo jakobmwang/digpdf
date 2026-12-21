@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>digpdf · PDF to HTML for AI agents and ingestion pipelines</title>
+<meta name="description" content="PDF to HTML for AI agents and ingestion pipelines">
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --fg: #1f2328; --muted: #59636e; --bg: #ffffff; --canvas: #f6f8fa; --border: #d1d9e0; --border-soft: #d1d9e0b3;
+    --accent: #0969da; --accent-tint: #ddf4ff; --code-bg: #818b981f; --page-shadow: 0 1px 3px #1f232826;
+    --hl-k: #cf222e; --hl-s: #0a3069; --hl-c: #59636e; --hl-c1: #0550ae; --hl-en: #6639ba; --hl-v: #953800;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fg: #f0f6fc; --muted: #9198a1; --bg: #0d1117; --canvas: #151b23; --border: #3d444d; --border-soft: #3d444db3;
+      --accent: #4493f8; --accent-tint: #388bfd1a; --code-bg: #656c7633; --page-shadow: 0 1px 3px #01040999;
+      --hl-k: #ff7b72; --hl-s: #a5d6ff; --hl-c: #9198a1; --hl-c1: #79c0ff; --hl-en: #d2a8ff; --hl-v: #ffa657;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+  main { max-width: 1012px; margin: 0 auto; padding: 32px 24px 64px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  h1, h2, h3, h4 { margin: 24px 0 16px; font-weight: 600; line-height: 1.25; }
+  h1 { font-size: 2em; padding-bottom: .3em; border-bottom: 1px solid var(--border-soft); margin-top: 0; }
+  h2 { font-size: 1.5em; padding-bottom: .3em; border-bottom: 1px solid var(--border-soft); }
+  h3 { font-size: 1.25em; }
+  p, ul, ol, table, pre, blockquote { margin: 0 0 16px; }
+  ul, ol { padding-left: 2em; }
+  li + li { margin-top: .25em; }
+  img { max-width: 100%; }
+  code { font: 85%/1.45 ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; background: var(--code-bg); border-radius: 6px; padding: .2em .4em; }
+  pre { background: var(--canvas); border-radius: 6px; padding: 16px; overflow: auto; font: 85%/1.45 ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
+  pre code { background: none; padding: 0; font-size: 100%; }
+  .highlight { margin-bottom: 16px; } .highlight pre { margin: 0; }
+  .pl-k { color: var(--hl-k); } .pl-s, .pl-pds { color: var(--hl-s); } .pl-c { color: var(--hl-c); }
+  .pl-c1, .pl-smi { color: var(--hl-c1); } .pl-en { color: var(--hl-en); } .pl-v { color: var(--hl-v); }
+  .markdown-heading { position: relative; }
+  .markdown-heading .anchor { position: absolute; top: 0; left: 0; width: 0; height: 0; overflow: hidden; }
+  markdown-accessiblity-table { display: block; }
+  table { border-collapse: collapse; display: block; width: max-content; max-width: 100%; overflow: auto; font-variant-numeric: tabular-nums; }
+  th, td { border: 1px solid var(--border); padding: 6px 13px; }
+  th { font-weight: 600; }
+  tr:nth-child(2n) { background: var(--canvas); }
+  hr { height: 2px; border: 0; background: var(--border); margin: 24px 0; }
+
+  /* the workspace: one line until a PDF is chosen */
+  .ws { margin: 0 0 16px; }
+  .ws-drop { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; min-height: 124px; padding: 14px 16px; border: 1px dashed var(--border); border-radius: 6px; background: var(--canvas); }
+  .ws.over .ws-drop, .ws.over .ws-bench { border-color: var(--accent); background: var(--accent-tint); }
+  .ws-btn { display: inline-block; padding: 5px 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--canvas); color: var(--fg); font-family: inherit; font-size: 14px; font-weight: 500; line-height: 20px; cursor: pointer; white-space: nowrap; }
+  .ws-btn:hover { border-color: var(--muted); }
+  .ws-btn.primary { background: #1f883d; border-color: #1f883d; color: #fff; }
+  .ws-btn[disabled], .ws-btn[aria-disabled="true"] { opacity: .5; cursor: default; pointer-events: none; }
+  .ws-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-size: 14px; }
+  .ws-line p { margin: 0; }
+  .ws-link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
+  .ws-error pre { margin: 8px 0 0; padding: 8px 12px; width: 100%; }
+  .ws-bench { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .ws-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--canvas); }
+  .ws-bar > span { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+  .ws-file { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
+  .ws-tabs { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .ws-tabs button { border: 0; background: none; padding: 5px 12px; color: var(--fg); font-family: inherit; font-size: 14px; font-weight: 500; line-height: 20px; cursor: pointer; }
+  .ws-tabs button + button { border-left: 1px solid var(--border); }
+  .ws-tabs button[aria-selected="true"] { background: var(--bg); box-shadow: inset 0 -2px 0 var(--accent); }
+  .ws-panes { display: grid; }
+  @media (min-width: 860px) { .ws-panes { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .ws-pane + .ws-pane { border-left: 1px solid var(--border); } }
+  @media (max-width: 859px) { .ws-pane + .ws-pane { border-top: 1px solid var(--border); } }
+  .ws-pane { position: relative; height: clamp(320px, 75vh, 820px); overflow: auto; }
+  #pdf-pane { background: var(--canvas); }
+  #html-pane { background: #fff; }
+  #try-preview { display: block; width: 100%; border: 0; background: #fff; }
+  .ws-raw { margin: 0; border-radius: 0; background: var(--bg); color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; min-height: 100%; }
+  .try-pages { display: grid; padding: 0 12px 12px; }
+  .try-page { position: relative; margin-top: 32px; background: #fff; box-shadow: var(--page-shadow); aspect-ratio: var(--ar, 210 / 297); }
+  .try-page::before { content: "Page " attr(data-n); position: absolute; top: -32px; left: 0; right: 0; height: 32px; text-align: center; font: 12px/32px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--muted); }
+  .try-page.drawn { aspect-ratio: auto; }
+  .try-page img { display: block; width: 100%; }
+  .try-page .boxes { position: absolute; inset: 0; overflow: hidden; }
+  .hb { position: absolute; cursor: pointer; outline: 1px solid #1d4ed88c; background: #1d4ed80d; }
+  .hb.hidden { outline: 1.5px solid #b42318; background: #b4231824; z-index: 1; }
+  .hb.visual { outline: 1.5px solid #a15c07; background: #a15c071f; }
+  .hb.sel { outline: 2px solid #0969da; background: #0969da2e; z-index: 2; }
+  ::highlight(dig) { background: #0969da33; }
+</style>
+</head>
+<body>
+<main>
+<!-- TOP -->
+<div class="ws" id="ws">
+  <input type="file" id="pick" accept="application/pdf,.pdf" hidden>
+  <div class="ws-drop" id="drop">Drop a PDF here, or <label for="pick" class="ws-btn primary">Choose a PDF</label></div>
+  <div class="ws-line" id="reading" hidden><span id="try-status"></span><button type="button" class="ws-link" id="try-cancel">Cancel</button></div>
+  <div class="ws-line ws-error" id="try-error" hidden>
+    <p id="try-why"></p>
+    <label for="pick" class="ws-btn primary">Choose another PDF</label>
+    <pre id="try-local" hidden><code id="try-cmd"></code></pre>
+  </div>
+  <div class="ws-bench" id="bench" hidden>
+    <div class="ws-bar">
+      <span><span class="ws-file" id="bench-file"></span><label for="pick" class="ws-btn primary">Choose another PDF</label></span>
+      <span>
+        <span class="ws-tabs" role="tablist" aria-label="digpdf’s HTML">
+          <button type="button" role="tab" id="tab-page" aria-selected="true" aria-controls="try-preview">HTML page</button>
+          <button type="button" role="tab" id="tab-source" aria-selected="false" aria-controls="try-raw">View source</button>
+        </span>
+      </span>
+    </div>
+    <div class="ws-panes">
+      <div class="ws-pane" id="pdf-pane"><div class="try-pages" id="try-pages"></div></div>
+      <div class="ws-pane" id="html-pane">
+        <iframe id="try-preview" sandbox="allow-same-origin" title="Preview of digpdf’s HTML"></iframe>
+        <pre class="ws-raw" id="try-raw" hidden></pre>
+      </div>
+    </div>
+  </div>
+</div>
+<!-- BOTTOM -->
+</main>
+
+<!-- the worker that runs digpdf: started from this text, so the page stays one file -->
+<script type="text/x-worker" id="digpdf-worker">
+  // digpdf's WebAssembly build (the npm package), one document per worker. The page starts a worker ahead of time
+  // so digpdf is loaded before a PDF is chosen; the worker reads its one document, then draws pages as they are asked for.
+  let digpdf, pdf, name;
+  onmessage = async ({ data }) => {
+    try {
+      if (data.type === "warm") {
+        const { load } = await import(data.module);
+        digpdf = await load();
+        postMessage({ type: "ready" });
+      } else if (data.type === "open") {
+        pdf = new Uint8Array(data.pdf);
+        name = data.name;
+        const t = performance.now();
+        const { html } = await digpdf.html(pdf, name);
+        postMessage({ type: "html", html, ms: performance.now() - t });
+      } else if (data.type === "page") {
+        const png = await digpdf.image(pdf, data.n, null, name);
+        postMessage({ type: "page", n: data.n, png }, [png.buffer]);
+      }
+    } catch (e) {
+      const type = data.type === "page" ? "page-error" : data.type === "warm" ? "unloaded" : "error";
+      postMessage({ type, n: data.n, message: String((e && e.message) || e) });
+    }
+  };
+</script>
+
+<script>
+  // the workspace: digpdf is fetched and compiled in the background once the page has loaded; each document gets a
+  // worker of its own, which reads it and then draws its pages as they are asked for
+  const $ = (id) => document.getElementById(id);
+  const module = new URL("wasm/digpdf.mjs", document.baseURI).href;
+  const code = URL.createObjectURL(new Blob([$("digpdf-worker").textContent], { type: "text/javascript" }));
+  let next = null, worker = null, doc = null, source = false; // next: a worker with digpdf loaded, for the next document
+  const L = $("pdf-pane"), R = $("html-pane"), frame = $("try-preview");
+
+  // a block clicked on the PDF, in the HTML page or in the source is marked in both panes; when its twin is out of
+  // view, the clicked pane brings the block to the line both panes keep level, and the other pane follows
+  let picked = null;
+  const LINE = 24;
+  const seen = (r, pane) => { const v = pane.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; };
+  function unmark() {
+    for (const b of document.querySelectorAll(".hb.sel")) b.classList.remove("sel");
+    frame.contentDocument?.querySelector(".dig-sel")?.classList.remove("dig-sel");
+    window.CSS?.highlights?.delete("dig");
+  }
+  // marks block i of page n in both panes and returns the box on the PDF and where its twin is on the screen
+  function mark(n, i) {
+    const hb = doc.els[n - 1]?.querySelectorAll(".hb")[i];
+    if (!hb) return null;
+    hb.classList.add("sel");
+    let twin = null;
+    if (source) {
+      const range = srcRange(n, i);
+      if (range) {
+        if (window.Highlight) CSS.highlights.set("dig", new Highlight(range));
+        twin = range.getBoundingClientRect();
+      }
+    } else {
+      const el = frame.contentDocument?.querySelector(`[data-page="${n}"]`)?.querySelectorAll("[data-bbox]")[i];
+      if (el) {
+        el.classList.add("dig-sel");
+        const f = frame.getBoundingClientRect(), r = el.getBoundingClientRect();
+        twin = { top: f.top + r.top, bottom: f.top + r.bottom };
+      }
+    }
+    return { hb, twin };
+  }
+  function pick(n, i, from) {
+    const same = picked && picked[0] === n && picked[1] === i;
+    unmark();
+    picked = null;
+    if (n == null || same || !doc?.dom) return;
+    const m = mark(n, i);
+    if (!m) return;
+    picked = [n, i];
+    if (!m.twin) return;
+    const h = m.hb.getBoundingClientRect();
+    const there = from === L ? seen(m.twin, R) : seen(h, L);
+    if (there) return;
+    const top = from === L ? h.top - L.getBoundingClientRect().top + L.scrollTop : m.twin.top - R.getBoundingClientRect().top + R.scrollTop;
+    from.scrollTo({ top: top - LINE, behavior: "smooth" });
+  }
+  addEventListener("keydown", (e) => e.key === "Escape" && picked && pick(null));
+
+  // Where each block's HTML is in the source: per page, the start and end of every element with a data-bbox, in
+  // the order the page's querySelectorAll("[data-bbox]") gives them, with its data-bbox to check the pairing.
+  const VOID = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/;
+  function spans(text) {
+    const pages = [], open = [];
+    let page = null;
+    for (const m of text.matchAll(/<(\/?)([a-zA-Z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g)) {
+      const [tag, close, name, attrs] = m, end = m.index + tag.length;
+      if (close) {
+        const k = open.findLastIndex((o) => o.name === name);
+        if (k >= 0) for (const o of open.splice(k)) if (o.span) o.span[1] = end;
+        continue;
+      }
+      const p = /\sdata-page="(\d+)"/.exec(attrs), b = /\sdata-bbox="([^"]*)"/.exec(attrs);
+      let span = null;
+      if (p) page = pages[p[1] - 1] = [];
+      else if (page && b) page.push(span = [m.index, end, b[1]]);
+      if (!VOID.test(name) && !attrs.endsWith("/")) open.push({ name, span });
+    }
+    return pages;
+  }
+  // block i of page n as a range of the source text, or null if the source and the parsed HTML do not pair up
+  function srcRange(n, i) {
+    const text = $("try-raw").firstChild;
+    if (!text) return null;
+    doc.src ??= spans(text.data);
+    const s = doc.src[n - 1]?.[i];
+    const el = doc.dom.querySelectorAll("[data-page]")[n - 1]?.querySelectorAll("[data-bbox]")[i];
+    if (!s || !el || s[2] !== el.getAttribute("data-bbox")) return null;
+    const range = document.createRange();
+    range.setStart(text, s[0]);
+    range.setEnd(text, s[1]);
+    return range;
+  }
+  // a click in the source picks the innermost block whose HTML it falls in; selecting text picks nothing
+  $("try-raw").addEventListener("click", (e) => {
+    const text = $("try-raw").firstChild;
+    if (!source || !doc?.dom || !text || !getSelection().isCollapsed) return;
+    const at = document.caretPositionFromPoint?.(e.clientX, e.clientY) ?? document.caretRangeFromPoint?.(e.clientX, e.clientY);
+    if ((at?.offsetNode ?? at?.startContainer) !== text) return;
+    const off = at.offset ?? at.startOffset;
+    doc.src ??= spans(text.data);
+    let best = null;
+    doc.src.forEach((list, p) => list?.forEach((s, i) => {
+      if (s[0] <= off && off < s[1] && (!best || s[0] > best[2])) best = [p + 1, i, s[0]];
+    }));
+    if (best) pick(best[0], best[1], R);
+  });
+
+  // what the workspace shows: the drop line, the line while a document is read, the error, or the two panes
+  function showing(which) {
+    for (const id of ["drop", "reading", "try-error", "bench"]) $(id).hidden = id !== which;
+  }
+
+  function load() {
+    if (!next) {
+      const w = new Worker(code, { type: "module" });
+      w.ready = new Promise((resolve, reject) => {
+        w.onmessage = ({ data }) => (data.type === "ready" ? resolve(w) : reject(new Error(data.message)));
+        w.onerror = (e) => reject(new Error(e.message || "the worker stopped"));
+      });
+      w.postMessage({ type: "warm", module });
+      w.ready.catch(() => { next = null; });
+      next = w;
+    }
+    return next.ready;
+  }
+  addEventListener("load", () => (window.requestIdleCallback || setTimeout)(load));
+
+  // the panes as they are before a document is read
+  function empty() {
+    $("try-pages").replaceChildren();
+    $("try-pages").style.removeProperty("--ar");
+    frame.removeAttribute("srcdoc");
+    $("try-raw").textContent = "";
+    anchors = null;
+    unmark();
+    picked = null;
+  }
+
+  async function parse(name, pdf) {
+    worker?.terminate(); // the last document's worker, and its memory
+    doc = { name, pages: 0, dom: null, els: [], asked: new Set() };
+    empty();
+    $("try-status").textContent = `Reading ${name} in your browser…`;
+    showing("reading");
+    const mine = doc;
+    let w;
+    try { w = await load(); } catch { return doc === mine && failed(name, "digpdf could not load in this browser"); }
+    if (doc !== mine) return; // another PDF was chosen, or reading was stopped, while digpdf loaded: the worker waits for it
+    next = null;
+    worker = w;
+    worker.onmessage = ({ data }) => got(data);
+    worker.onerror = (e) => got({ type: "error", message: e.message || "the worker stopped" });
+    worker.postMessage({ type: "open", name, pdf }, [pdf]);
+  }
+
+  function got(data) {
+    if (data.type === "html") return shown(data.html);
+    if (data.type === "error") return failed(doc.name, data.message);
+    const pg = doc?.els[data.n - 1];
+    if (!pg) return;
+    if (data.type === "page") {
+      const img = pg.querySelector("img");
+      img.onload = () => {
+        // pages not yet drawn take the shape of the first one drawn, so most documents do not shift as they draw
+        if (!$("try-pages").style.getPropertyValue("--ar")) $("try-pages").style.setProperty("--ar", `${img.naturalWidth} / ${img.naturalHeight}`);
+        pg.classList.add("drawn");
+        anchors = null;
+      };
+      img.src = URL.createObjectURL(new Blob([data.png], { type: "image/png" }));
+    }
+    if (data.type === "page-error") {
+      // a page that cannot be drawn stays white, with the boxes of its blocks
+      pg.title = `page ${data.n} could not be drawn`;
+      pg.querySelector("img").hidden = true;
+    }
+  }
+
+  function failed(name, why) {
+    why = why.replaceAll("input.pdf", name);
+    // a file that is not a PDF, is damaged or needs a password fails on any machine
+    const file = /not a PDF|damaged|password/.test(why);
+    $("try-why").textContent = file ? `digpdf could not read ${name}: ${why}` : `digpdf could not read ${name} in this browser (${why}). Run it on your machine instead:`;
+    $("try-local").hidden = file;
+    $("try-cmd").textContent = `uvx digpdf "${name}" > "${name.replace(/\.pdf$/i, "")}.html"`;
+    showing("try-error");
+  }
+
+  // every page as digpdf draws it, with the data-bbox of every block on it; a page is drawn by the worker when it
+  // comes near the view
+  const near = new IntersectionObserver((seen) => {
+    for (const e of seen) if (e.isIntersecting) {
+      const n = +e.target.dataset.n;
+      near.unobserve(e.target);
+      if (!doc.asked.has(n)) { doc.asked.add(n); worker.postMessage({ type: "page", n }); }
+    }
+  }, { root: L, rootMargin: "800px 0px" });
+
+  function shown(html) {
+    (window.requestIdleCallback || setTimeout)(load);
+    doc.dom = new DOMParser().parseFromString(html, "text/html");
+    const pages = [...doc.dom.querySelectorAll("[data-page]")];
+    doc.pages = pages.length;
+    $("bench-file").textContent = $("bench-file").title = doc.name;
+    showing("bench");
+    const list = $("try-pages");
+    for (const page of pages) {
+      const pg = document.createElement("div");
+      pg.className = "try-page";
+      pg.dataset.n = page.dataset.page;
+      const img = document.createElement("img");
+      img.alt = `Page ${page.dataset.page}`;
+      const boxes = document.createElement("div");
+      boxes.className = "boxes";
+      for (const [i, el] of [...page.querySelectorAll("[data-bbox]")].entries()) {
+        const [x0, y0, x1, y1] = el.dataset.bbox.split(",").map(Number);
+        const b = document.createElement("span");
+        b.onclick = () => pick(+page.dataset.page, i, L);
+        b.className = "hb" + (el.hasAttribute("data-hidden") ? " hidden" : el.hasAttribute("data-visual") ? " visual" : "");
+        b.style.cssText = `left:${x0 / 10}%;top:${y0 / 10}%;width:${(x1 - x0) / 10}%;height:${(y1 - y0) / 10}%`;
+        b.title = `data-bbox ${el.dataset.bbox}` + (el.dataset.hidden ? ` · hidden: ${el.dataset.hidden}` : "") + (el.hasAttribute("data-visual") ? " · data-visual" : "");
+        boxes.append(b);
+      }
+      pg.append(img, boxes);
+      list.append(pg);
+      doc.els.push(pg);
+      near.observe(pg);
+    }
+    L.scrollTop = R.scrollTop = 0;
+    frame.onload = () => {
+      // where each page starts, shown in this view only (the copied and downloaded HTML is digpdf's, unchanged)
+      const d = frame.contentDocument, style = d.createElement("style");
+      // long words wrap, and a table or code wider than the pane scrolls sideways on its own
+      style.textContent = "[data-bbox]{cursor:pointer;overflow-wrap:break-word}div[data-bbox]:has(>table),pre{overflow-x:auto}"
+        + ".dig-sel{background:rgba(9,105,218,.12);outline:1px solid rgba(9,105,218,.55)}"
+        // each page a white sheet on the pane's grey, its number in the grey above it, not on the sheet
+        + "html,body{background:#f6f8fa!important}body{margin:0;padding:0 12px 12px}"
+        + "[data-page]{position:relative;margin-top:32px;padding:4px 16px 12px;background:#fff;box-shadow:0 1px 3px #1f232826}"
+        + "[data-page]::before{content:'Page ' attr(data-page);position:absolute;top:-32px;left:0;right:0;height:32px;text-align:center;font:12px/32px ui-monospace,monospace;color:#59636e}";
+      d.head.append(style);
+      d.addEventListener("click", (e) => {
+        if (e.target.closest("a")) e.preventDefault();
+        const el = e.target.closest("[data-bbox]"), page = el?.closest("[data-page]");
+        if (el && page) pick(+page.dataset.page, [...page.querySelectorAll("[data-bbox]")].indexOf(el), R);
+      });
+      d.addEventListener("keydown", (e) => e.key === "Escape" && pick(null));
+      fit();
+      new ResizeObserver(fit).observe(d.documentElement);
+    };
+    frame.srcdoc = html;
+    $("try-raw").textContent = html;
+    view(source);
+  }
+
+  // the page view is as tall as its content, so the HTML pane scrolls the same way in both views
+  function fit() {
+    const d = frame.contentDocument;
+    if (!d?.documentElement) return;
+    frame.style.height = Math.ceil(d.documentElement.getBoundingClientRect().height) + "px";
+    anchors = null;
+  }
+
+  // the HTML as a browser shows it, or its source
+  function view(src) {
+    source = src;
+    $("tab-page").setAttribute("aria-selected", String(!src));
+    $("tab-source").setAttribute("aria-selected", String(src));
+    frame.hidden = src;
+    $("try-raw").hidden = !src;
+    anchors = null;
+    follow(L)();
+    // the picked block stays picked, now marked in this view
+    unmark();
+    if (picked && doc?.dom) mark(...picked);
+  }
+
+  // Scrolling one side scrolls the other: every block is a pair of heights, its top on the drawn page (from its
+  // data-bbox) and its top in the HTML; between two pairs the heights are interpolated.
+  let anchors = null, driver = null, release;
+  function pairs() {
+    if (!doc?.els.length) return null;
+    const left = (n, y0) => { const pg = doc.els[n - 1]; return pg ? pg.offsetTop + (y0 / 1000) * pg.offsetHeight : null; };
+    const found = [];
+    if (!source) {
+      const d = frame.contentDocument;
+      if (!d?.body) return null;
+      for (const page of d.querySelectorAll("[data-page]")) {
+        const n = +page.dataset.page;
+        found.push([left(n, 0), frame.offsetTop + page.getBoundingClientRect().top]);
+        for (const el of page.querySelectorAll(":scope > [data-bbox]"))
+          found.push([left(n, +el.dataset.bbox.split(",")[1]), frame.offsetTop + el.getBoundingClientRect().top]);
+      }
+    } else {
+      const pre = $("try-raw"), text = pre.firstChild;
+      if (!text) return null;
+      const range = document.createRange(), top = pre.getBoundingClientRect().top - pre.offsetTop;
+      const at = (i) => { range.setStart(text, i); range.setEnd(text, i + 1); return range.getBoundingClientRect().top - top; };
+      let n = 0;
+      for (const m of text.data.matchAll(/<div data-page="(\d+)"|<div data-bbox="\d+,(\d+),/g)) {
+        if (m[1]) { n = +m[1]; found.push([left(n, 0), at(m.index)]); }
+        else if (n) found.push([left(n, +m[2]), at(m.index)]);
+      }
+    }
+    const out = [[0, 0]];
+    for (const [a, b] of found) if (a != null && a > out.at(-1)[0] && b > out.at(-1)[1]) out.push([a, b]);
+    out.push([Math.max(L.scrollHeight, out.at(-1)[0] + 1), Math.max(R.scrollHeight, out.at(-1)[1] + 1)]);
+    return out;
+  }
+  function map(y, from, to) {
+    let lo = 0, hi = anchors.length - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (anchors[mid][from] <= y) lo = mid; else hi = mid; }
+    const [a, b] = [anchors[lo], anchors[hi]];
+    const t = b[from] > a[from] ? Math.min(1, Math.max(0, (y - a[from]) / (b[from] - a[from]))) : 0;
+    return a[to] + t * (b[to] - a[to]);
+  }
+  const follow = (from) => () => {
+    if (!doc?.dom || (driver && driver !== from)) return;
+    driver = from;
+    clearTimeout(release);
+    release = setTimeout(() => (driver = null), 150);
+    anchors ??= pairs();
+    if (!anchors) return;
+    const [i, j, to] = from === L ? [0, 1, R] : [1, 0, L];
+    to.scrollTop = map(from.scrollTop + LINE, i, j) - LINE; // LINE, from the top of each pane, is kept level
+  };
+  L.addEventListener("scroll", follow(L), { passive: true });
+  R.addEventListener("scroll", follow(R), { passive: true });
+  addEventListener("resize", () => { anchors = null; });
+
+  $("tab-page").onclick = () => view(false);
+  $("tab-source").onclick = () => view(true);
+  for (const t of ["tab-page", "tab-source"]) $(t).onkeydown = (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const src = !source;
+    view(src);
+    $(src ? "tab-source" : "tab-page").focus();
+  };
+  $("try-cancel").onclick = () => { worker?.terminate(); worker = doc = null; empty(); showing("drop"); };
+  $("pick").onchange = async (e) => { const f = e.target.files[0]; if (f) parse(f.name, await f.arrayBuffer()); e.target.value = ""; };
+  const ws = $("ws");
+  for (const t of ["dragenter", "dragover"]) ws.addEventListener(t, (e) => { e.preventDefault(); ws.classList.add("over"); });
+  for (const t of ["dragleave", "drop"]) ws.addEventListener(t, () => ws.classList.remove("over"));
+  ws.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    const f = e.dataTransfer.files[0];
+    if (f) parse(f.name, await f.arrayBuffer());
+  });
+</script>
+</body>
+</html>

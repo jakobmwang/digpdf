@@ -1,0 +1,56 @@
+# The GitHub Page: README.md as GitHub shows it, with the workspace in its WORKSPACE block running the latest
+# release's WebAssembly package, and README.md itself as llms.txt. Built at every push to main, and by release.yml
+# once a release is shown (a release made by the workflow's own token starts no workflow of itself).
+name: pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: The page
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The latest release's WebAssembly package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir wasm
+          gh release download --pattern 'digpdf-*-wasm.tar.gz' --dir wasm
+          tar -xzf wasm/digpdf-*-wasm.tar.gz -C wasm
+      - name: README.md as a page, with the workspace
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/pages/build.py wasm/digpdf-*-wasm _site
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: _site
+
+  deploy:
+    name: The page, published
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

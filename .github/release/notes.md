@@ -1,30 +1,61 @@
-    uvx digpdf report.pdf > report.html
-    npx digpdf report.pdf > report.html
+```sh
+uvx digpdf report.pdf > report.html
+npx digpdf report.pdf > report.html
+```
 
-`pip install digpdf` and `npm install digpdf` also work, or download the archive for your platform below. See the
-README for details.
+digpdf also runs in the browser at https://digpdf.com with no sign-up and no uploads. Files never leave the device.
 
-**New**
+## Output format
 
-- digpdf converts Word, Excel and PowerPoint files (`.docx`, `.xlsx`, `.pptx`) to HTML. Each Excel sheet and each
-  PowerPoint slide is a page. Hidden sheets, slides, rows and columns, comments, speaker notes, tracked deletions and
-  chart alternative text have `data-hidden`. Office files are not rendered to PNG.
-- Each `<img>` names the images it shows by their SHA-256 in `data-sha256`. Pass a hash to digpdf to get the image
-  as a file, from the command line, Python or JavaScript. An image the page does not show has `data-hidden`.
+- Detected headings are written as `<h1>` to `<h6>`, ranked by style size.
+- Running headers and footers are written as `<header>` and `<footer>`.
+- Text-only blocks are written as `<p>`. Other blocks remain `<div>`.
+- Cells in detected table header rows are written as `<th>`.
+- Embedded OCR text overlaid on scanned images is extracted with structure inside one element with a `data-ocr` attribute per scan. The `data-ocr` value is the scan's bounding box.
 
-**Changed**
+## Removed
 
-- `pdf.creator`, `pdf.producer`, `pdf.created` and `pdf.modified` are now `source.creator`, `source.producer`,
-  `source.created` and `source.modified`. `<meta name="source">` is now `<meta name="source.sha256">` and holds the
-  hash alone. The new `<meta name="source.type">` gives the file's media type.
-- An OCR layer already in a PDF is no longer marked `data-ocr`. Its text is read like any other text in the file,
-  and where it is hidden it has `data-hidden` and `data-text`.
+- Support for Word, Excel, and PowerPoint files, added in 0.4.0, is removed. Passing one returns the same error as any other non-PDF file.
+- The `data-name` attribute and the Office values of `data-hidden` are removed.
 
-**Improved extraction**
+## Licence
 
-- Headings. digpdf compares styles across the document and uses a PDF's own heading tags where most of them agree
-  with the layout. A line with a bullet before it is no longer taken for a heading.
-- Tables. Header lines above a table are joined to it where they fit its columns, a header centred over all the value
-  columns spans them all, and a row label that wraps to the next line stays one cell.
-- Reading order. Headings side by side are each read before their own column, and a page's last line, set well apart
-  from the text above it, stays separate.
+The licence now allows using, modifying, and redistributing the distributed packages, including for commercial use, provided the licence and `THIRD-PARTY-NOTICES.txt` accompany every copy. Previously, redistribution was limited to unmodified copies.
+
+## Improved extraction
+
+### Running headers and footers
+
+- Lines repeating at the same position across pages are detected before page extraction and written as `<header>` or `<footer>`, regardless of their stored order in the file.
+- Page counters, side tabs, and repeated columns beside the text are recognised.
+- Notes at the bottom of a page are kept separate from `<footer>`.
+
+### Lists and tables
+
+- Row structure determines whether a region is extracted as a list or a table.
+- Consecutive numbered headings stay headings instead of becoming a table.
+- List markers inside ruled cells no longer split those cells.
+- Bullet lists inside grid cells are extracted as tables.
+- Images no longer break or merge lists and tables incorrectly. A table or list does not continue across an image between its rows, an image indented under a list item's text ends the list, a column of images in a grid is read as a table column, and a rule between two images keeps them separate.
+- A table containing only single list items is written as text.
+
+### Table headers
+
+- Header blocks are split at the table's column gutters, with each piece placed over its column.
+- A title centred over the full table, including header columns and not only value columns, is recognised as that table's title.
+- A heading under a rule across a table stays a row of that table.
+
+### Scans
+
+- Ink on a scanned page outside text areas is treated as a drawing, so diagrams, photos, and structures become figures.
+
+### Line numbers
+
+- Numbering of every fifth line and line numbers in justified monospace text are recognised as line numbers, so that text is not read as a table.
+
+### Text
+
+- Symbol fonts (Symbol and Wingdings 1 to 3) map to the characters they display.
+- Italic styling is read from the font program.
+- A line break between touching glyphs no longer ends a word.
+- Improved handling of soft hyphens, multi-segment underlines, hyphenated words on hanging indents, spacing between single-line paragraphs, and fonts that draw no glyphs.

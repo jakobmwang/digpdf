@@ -1,8 +1,8 @@
 # A release of digpdf: the tag vX.Y.Z on main, whose SHA256SUMS names the packages, and the branch
 # packages-vX.Y.Z, which holds them. Nothing is built here: the packages are the files that were tested, and this workflow only
 # checks them against the tagged SHA256SUMS and hands them out - the archives to a GitHub release, the wheels to
-# PyPI - in an order that leaves no half release to see: the GitHub release is a draft until PyPI holds every
-# wheel with the hash the tag names. A run that stopped half way can be run again: what is already there is
+# PyPI, the npm package to npm - in an order that leaves no half release to see: the GitHub release is a draft until
+# PyPI holds every wheel and npm the package, each with the hash the tag names. A run that stopped half way can be run again: what is already there is
 # compared by hash, and only what is missing is uploaded.
 name: release
 
@@ -46,7 +46,7 @@ jobs:
           fi
           mkdir have
           gh release view "$tag" --json assets --jq '.assets[].name' > have.txt
-          for name in SHA256SUMS $(awk '{print $2}' SHA256SUMS | grep -v '\.whl$'); do
+          for name in SHA256SUMS $(awk '{print $2}' SHA256SUMS | grep -v -E '\.(whl|tgz)$'); do
             if [ "$name" = SHA256SUMS ]; then file=SHA256SUMS; else file="packages/$name"; fi
             if grep -qxF "$name" have.txt; then
               gh release download "$tag" --pattern "$name" --dir have
@@ -86,12 +86,67 @@ jobs:
           packages-dir: dist
           skip-existing: true
 
-  publish:
-    name: PyPI holds every wheel, and the release is shown
+  npm:
+    name: The npm package, to npm
     needs: pypi
     runs-on: ubuntu-latest
     permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: packages-${{ github.ref_name }}
+          path: packages
+          persist-credentials: false
+      - name: The packages are the ones the tag names
+        run: bash .github/release/check.sh "${GITHUB_REF_NAME#v}" packages
+      # npm publishes by trusted publishing (no token): npm 11.5.1 or later and Node 22.14 or later; Node 24 brings both
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+      - name: The package, published unless npm holds it already
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          file="packages/digpdf-$version.tgz"
+          want="sha512-$(openssl dgst -sha512 -binary "$file" | base64 -w0)"
+          have="$(npm view "digpdf@$version" dist.integrity 2>/dev/null || true)"
+          if [ -z "$have" ]; then
+            npm publish "$file" --access public
+          elif [ "$have" != "$want" ]; then
+            echo "::error::npm already holds a digpdf $version that is not the tagged package"
+            exit 1
+          else
+            echo "there already: digpdf $version"
+          fi
+      - name: npm holds the package with the tagged hash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          want="sha512-$(openssl dgst -sha512 -binary "packages/digpdf-$version.tgz" | base64 -w0)"
+          for attempt in $(seq 1 20); do
+            if [ "$(npm view "digpdf@$version" dist.integrity 2>/dev/null || true)" = "$want" ]; then
+              echo "npm holds digpdf $version with the tagged hash"
+              exit 0
+            fi
+            echo "not there yet (attempt $attempt of 20)"
+            sleep 30
+          done
+          echo "::error::npm does not hold digpdf $version with the tagged hash"
+          exit 1
+
+  publish:
+    name: PyPI holds every wheel, npm the package, and the release is shown
+    needs: [pypi, npm]
+    runs-on: ubuntu-latest
+    permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -115,3 +170,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+      - name: The page, with the release's WebAssembly package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run pages.yml --ref main
