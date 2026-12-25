@@ -198,6 +198,29 @@ pub fn stacked(lines: &[Ln], horizontals: &[Rule], between: &[Vec<Bx>]) -> (Vec<
         }) {
             return false;
         }
+        // nor are two amounts one text where a rule is drawn between them, however short: the sum under the rule is a row
+        // of its own, »289,980« under »(1,708,063)«. A sum stands right under its amounts, their right edges
+        // closer than their middles; the two parts of a fraction stand centred, »2,782« over »365«. Two bare whole
+        // numbers of one width may be either, »1« over »6«: one of the two has a sign, a point or a bracket
+        let amount = |x: &Bx| x.r().words.iter().all(|w| {
+            let t = &w.r().text;
+            crate::tables::currency(t) || t.chars().any(unicode::isdigit) && !t.chars().any(unicode::isalpha)
+        });
+        let bare = |x: &Bx| x.r().words.iter().all(|w| w.r().text.chars().all(unicode::isdigit));
+        if amount(a_) && amount(b_) && !(bare(a_) && bare(b_))
+            && horizontals.iter().any(|&(y, x0, x1)| b.baseline() + b.lh() / 2.0 < y && y < a.baseline() && overlaps(lo, hi, x0, x1)) {
+            // of two amounts in one text, »(54,884) (38,124)« over »$913,406«, the one over the sum
+            let part = |x: &Bx, y: &Bx| {
+                let (x, y) = (x.r(), y.r());
+                let ws: Vec<(f64, f64)> = x.words.iter().map(|w| (w.r().x, w.r().r)).filter(|w| overlaps(w.0, w.1, y.x(), y.r())).collect();
+                let amounts = x.words.iter().filter(|w| w.r().text.chars().any(unicode::isdigit)).count();
+                if ws.is_empty() || amounts < 2 { (x.x(), x.r()) } else { (py::min_of(ws.iter().map(|w| w.0)), py::max_of(ws.iter().map(|w| w.1))) }
+            };
+            let (pa, pb) = (part(a_, b_), part(b_, a_));
+            if (pa.1 - pb.1).abs() <= ((pa.0 + pa.1) / 2.0 - (pb.0 + pb.1) / 2.0).abs() + NOISE * a.lh() {
+                return false;
+            }
+        }
         // nor where the two stand on different grounds: a fill behind the one line and not behind the other is the
         // border between two rows, as a drawn rule is - the rows of »District Totals«, light blue and white by turns,
         // which stream writes column by column, so that the twelve lines of the names and the ten values of each year
@@ -306,7 +329,7 @@ pub fn joined_rule(r: Rule, horizontals: &[Rule], lh: f64) -> (f64, f64) {
 
 /// The ground all of a box's letters stand on (word_fills): the paper (Value::None) or a fill's colour - None where
 /// they stand on several, on a ground of no one colour (an image, a shading, a fill seen through) or on none measured.
-fn ground(x: &Bx) -> Option<Value> {
+pub fn ground(x: &Bx) -> Option<Value> {
     let mut seen: Option<Value> = None;
     for w in x.r().words.iter() {
         let raw = w.r().raw.clone()?;
@@ -329,7 +352,7 @@ fn ground(x: &Bx) -> Option<Value> {
 /// Two grounds look the same: the paper, or colours alike within rounding, 5 of 255 in each channel (like_colour) - the
 /// stripes a gradient behind a paragraph is drawn in, a few units apart from line to line, are one ground: the keywords
 /// beside the abstract, each line on a stripe of its own pink. White within rounding is the paper.
-fn same_ground(a: Value, b: Value) -> bool {
+pub fn same_ground(a: Value, b: Value) -> bool {
     let rgb = |v: &Value| if let Value::Colour(c) = v { *c } else { (255, 255, 255) };
     let (c, d) = (rgb(&a), rgb(&b));
     (c.0 as i64 - d.0 as i64).abs() <= 5 && (c.1 as i64 - d.1 as i64).abs() <= 5 && (c.2 as i64 - d.2 as i64).abs() <= 5
@@ -960,7 +983,8 @@ pub fn line_numbers(lines: &[Ln], drawing: &crate::drawing::Drawing, between: &[
 /// Where nothing stands under the head, its text goes on at the line's beginning, as a paragraph's does: »Mittei-« set
 /// apart from »letzte« in a justified cell, »lung« under »letzte«. Higher up, the tail stands first in a block, where
 /// the head ends its block (»com-« at the foot of a layout column, »puted« at the top of the next) - not on the head's
-/// own line, a little higher: the raised minus of »Lac⁻« took »strain« after it. Otherwise the head stands with its
+/// own line, a little higher: the raised minus of »Lac⁻« took »strain« after it. And the head's text goes on on one
+/// ground: »A-« over »A« on the next stripe of a table are the ratings of two rows. Otherwise the head stands with its
 /// hyphen and the tail on its own, where it stands (joins).
 fn hyphenations_in(blocks: &[Blk]) {
     let mut at: HashMap<u64, (usize, usize, Bx)> = HashMap::default();
@@ -987,7 +1011,9 @@ fn hyphenations_in(blocks: &[Blk]) {
                 } else {
                     k != i && j + 1 == n && l == 0
                 };
-                if goes_on {
+                let grounds = (ground(&x), ground(&y));
+                let one_ground = !matches!(grounds, (Some(p), Some(q)) if !same_ground(p.clone(), q.clone()));
+                if goes_on && one_ground {
                     continue;
                 }
                 raw.w().tail = None;

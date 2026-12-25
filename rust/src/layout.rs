@@ -2,6 +2,7 @@
 //! a line (runs_of), the visual lines (lines_of), the air between words on a line (Gap, gaps_of), and the page's
 //! word gap (word_gap_em).
 use crate::apart;
+use crate::boundaries::square_em;
 use crate::drawing::{drawing_of, drawn_bullets, like_colour, rule_key, tiles, word_decorations, word_fills, Drawing, LinePiece, Rule, RuleKey, IMAGE_WORD};
 use crate::fonts;
 use crate::frame::{in_square, script, wide, SPACELESS};
@@ -431,12 +432,12 @@ pub fn set_on(m: &Word, w: &Word, ws: f64) -> bool {
 /// ellipsis. They fill the gap between the item and the page number and are air, not text: »......« and ». . . . .«.
 /// Stream writes them one after the other: full stops written apart are each their own - the sentence's last word in
 /// four attention figures above each other on the page, which stand on one line in the frame of their turned text. And
-/// they stand close, within an em of each other: a full stop further from the next is a value of its own, ».« for no
+/// they stand close, within an em of each other, or at one pitch, within two (at_pitch): a full stop further from the next is a value of its own, ».« for no
 /// figure in each column of a table (»2025 Q1« in table 2.4). Measured over the test documents, in the dots' font size:
 /// leaders stand 0-0.75 em apart (0.63 in TeX's contents), the values of tables 2.25 em and more.
 ///
 /// Three dots or fewer are a leader too where a long item cut it short: stream writes them right after the item's last
-/// word, within an em, and they end where the leaders of the page's other lines end, within an em (ends) - ».« and
+/// word, within an em, after a letter or a digit, and they end where the leaders of the page's other lines end, within an em (ends) - ».« and
 /// »...« after »Alder + familiens uddannelse« and »… indkomst« in tabel 6.7, where »Alder ……« has the full leader,
 /// stood as a column of their own. The full stop after a formula, written apart from its last letter, ends where no
 /// leader does (»O i = A i /l i .«).
@@ -448,17 +449,36 @@ pub fn without_dots(words: &[Wd], ends: &[f64]) -> Vec<Wd> {
             out.extend(p.iter().cloned());
             continue;
         }
+        let before = if k > 0 { pieces[k - 1].last().cloned() } else { None };
+        // a form's field or box at the end of the dots stands on their line, after the text they run from
+        let drop = || {
+            for w in p {
+                let raw = w.r().raw.clone();
+                let Some((a, z)) = raw.as_ref().and_then(|r| r.w().field_marks.take()) else { continue };
+                if let Some(to) = before.as_ref().and_then(|b| b.r().raw.clone()) {
+                    to.w().field_marks.get_or_insert_with(|| (vec![], vec![])).1.extend(a.into_iter().chain(z));
+                } else if let Some(to) = pieces.get(k + 1).and_then(|n| n[0].r().raw.clone()) {
+                    let mut to = to.w();
+                    let marks = to.field_marks.get_or_insert_with(|| (vec![], vec![]));
+                    marks.0 = a.into_iter().chain(z).chain(marks.0.drain(..)).collect();
+                } else if let Some(raw) = raw {
+                    raw.w().field_marks = Some((a, z));
+                }
+            }
+        };
         if leader_dots(p) {
+            drop();
             continue;
         }
-        let before = if k > 0 { pieces[k - 1].last().cloned() } else { None };
         let em = p[0].r().em();
-        if let Some(before) = before {
-            let b = before.r();
-            if b.text.chars().any(unicode::isalpha) && p[0].r().soi == b.soi + 1 && dots_close(&b, &p[0].r())
-                && ends.iter().any(|e| (p.last().unwrap().r().r - e).abs() <= em) {
-                continue;
-            }
+        let short = before.as_ref().is_some_and(|b| {
+            let b = b.r();
+            b.text.chars().any(unicode::isalnum) && p[0].r().soi == b.soi + 1 && dots_close(&b, &p[0].r())
+                && ends.iter().any(|e| (p.last().unwrap().r().r - e).abs() <= em)
+        });
+        if short {
+            drop();
+            continue;
         }
         out.extend(p.iter().cloned());
     }
@@ -470,6 +490,15 @@ pub fn dots_close(a: &Word, b: &Word) -> bool {
     b.x - a.r <= py::max(a.em(), b.em())
 }
 
+/// The full stop w stands as far from the last of p as that one stands from the one before it, within two em: the dots
+/// of a leader are set at one pitch, however wide it is.
+fn at_pitch(p: &[Wd], w: &Wd) -> bool {
+    let step = |a: &Wd, b: &Wd| b.r().x - a.r().x;
+    let n = p.len();
+    let d = step(&p[n - 1], w);
+    d <= 2.0 * w.r().em() && (n < 2 || (d - step(&p[n - 2], &p[n - 1])).abs() <= EDGE_NOISE * w.r().lh)
+}
+
 pub fn dots(p: &[Wd]) -> bool {
     !p.is_empty() && p.iter().all(|w| {
         let t = &w.r().text;
@@ -478,21 +507,34 @@ pub fn dots(p: &[Wd]) -> bool {
 }
 
 /// The line's words in pieces (without_dots): full stops that stream writes one after the other within an em of each
-/// other are one piece, any other word a piece of its own.
+/// other, or at one pitch (at_pitch), are one piece, any other word a piece of its own.
 pub fn dot_pieces(words: &[Wd]) -> Vec<Vec<Wd>> {
     let mut out: Vec<Vec<Wd>> = vec![];
     for w in words {
         let joins = dots(std::slice::from_ref(w)) && out.last().is_some_and(|p| {
-            dots(p) && w.r().soi == p.last().unwrap().r().soi + 1 && dots_close(&p.last().unwrap().r(), &w.r())
+            dots(p) && w.r().soi == p.last().unwrap().r().soi + 1 && (dots_close(&p.last().unwrap().r(), &w.r()) || at_pitch(p, w))
         });
         if joins { out.last_mut().unwrap().push(w.clone()) } else { out.push(vec![w.clone()]) }
     }
     out
 }
 
-/// The piece is the dots of a leader: more than three full stops - three is an ellipsis (without_dots).
+/// The piece is the dots of a leader: more than three full stops - three is an ellipsis (without_dots), also before the
+/// full stop of its sentence (ellipsis_and_stop).
 pub fn leader_dots(p: &[Wd]) -> bool {
     dots(p) && p.iter().map(|w| py::len(&w.r().text)).sum::<usize>() > 3
+        && !crate::words::ellipsis_and_stop(&p.iter().map(|w| w.r().x).collect::<Vec<_>>())
+}
+
+/// A leader's dots run after the box, to the value on its line: they are among the words of the line's runs, and no
+/// longer among the line's own (without_dots).
+pub fn leads(x: &Box_) -> bool {
+    let line = x.line();
+    let line = line.r();
+    let mut words: Vec<Wd> = line.runs.iter().flat_map(|r| r.words.iter().cloned()).collect();
+    words.sort_by(|a, b| a.r().x.total_cmp(&b.r().x));
+    let last = x.words.last().map(|w| w.id());
+    dot_pieces(&words).windows(2).any(|p| leader_dots(&p[1]) && p[0].last().map(|w| w.id()) == last)
 }
 
 /// (4) The visual lines, from the top down.
@@ -796,9 +838,12 @@ pub fn squared(g: &Gap) -> bool {
 /// the page's word gap, and no gutter was wide; a word of Latin on the other side of a panel's edge made it a word gap
 /// of 9.7 em (»Z世代社交态度  MAT2021天猫平台«). Such a script sets a word gap where it takes a number or a word of another
 /// script into its line: on each side of it, where stream writes the three in a row with the text layer's space between
-/// (»年和 2008 年«), not where the number stands at the end of a stretch - a table's row, »コード番号 3231«. Measured in two
-/// steps, as word_gap_em measures. A page of it with no such word sets the word gap its script sets there: a quarter of
-/// its square (quarter_square).
+/// (»年和 2008 年«), not where the number stands at the end of a stretch - a table's row, »コード番号 3231« - and not
+/// where a side's air is WIDE squares or more: a whole square does stand inside a line (»2016 年 4 月«), but a page
+/// number 12 and 15 squares from the two texts of a footer is no word in a line. It was the page's only measure, so no
+/// air beside a square was a gutter, and each label of the page's table stood in one cell with its first value,
+/// »净利息收入 2,533.78«. Measured in two steps, as word_gap_em measures. A page of it with no such word sets the word gap
+/// its script sets there: a quarter of its square (quarter_square).
 pub fn square_gap_em(lines: &[Ln]) -> Option<f64> {
     let letter = |w: &Word, k: i64| {
         let letters: Vec<char> = w.text.chars().filter(|&c| unicode::isalpha(c)).collect();
@@ -809,6 +854,7 @@ pub fn square_gap_em(lines: &[Ln]) -> Option<f64> {
         g.right.r().soi == g.left.r().soi + 1
             && matches!(g.right.r().raw.as_ref().unwrap().r().brk.as_deref(), Some("layout") | Some("typed"))
     };
+    let near = |g: &Gap| square_em(g) == 0.0 || g.width() < WIDE * square_em(g);
     let mut inside: Vec<Vec<f64>> = vec![vec![]; lines.len()];
     for (n, l) in lines.iter().enumerate() {
         let gaps = l.r().gaps.clone();
@@ -818,8 +864,7 @@ pub fn square_gap_em(lines: &[Ln]) -> Option<f64> {
             if a.right.id() == b.left.id() && letter(&a.left.r(), -1) && letter(&b.right.r(), 0) && spaced(&a) && spaced(&b)
                 && w.text.chars().any(unicode::isalnum)
                 && !w.text.chars().filter(|&c| unicode::isalpha(c)).any(|c| SPACELESS.contains(&script(&c.to_string()).as_str())) {
-                inside[n].push(a.width());
-                inside[n].push(b.width());
+                inside[n].extend([&a, &b].into_iter().filter(|g| near(g)).map(|g| g.width()));
             }
         }
     }
@@ -858,7 +903,42 @@ pub fn square_gap_em(lines: &[Ln]) -> Option<f64> {
 /// file types there a word gap where the file sets air past it (Gap.typed): the numbers of a table of valuations stand
 /// each after a typed space and 3-4 em of air, which made the page's word gap 3.5 em, and the values of each row one
 /// cell, »2.23 1.90 1.82 1.68 1.53«.
+///
+/// A word gap is about half as wide as a letter, and in a justified or spaced line as wide as one. A measure more than
+/// WIDE times as wide as the page's letters (letter_em) is a gutter's: the page holds little but a table of single
+/// words with no rules, »Navn | Budget | Forbrug«, most of its lines have only gutters between words, and with a word
+/// gap of 1.07 em no gutter was wide. It is measured again without the gaps that wide, and where the page has no other,
+/// its word gap is half a letter. On a page with glyphs set in squares, what stands between them is numbers and the
+/// signs of formulas, set looser than words: there it is a letter, and only where most of the page's gaps are gutters.
 pub fn word_gap_em(lines: &[Ln]) -> f64 {
+    let gap = word_gap_under(lines, f64::INFINITY);
+    match letter_em(lines) {
+        Some(letter) if gap > WIDE * letter => {
+            if square_gap_em(lines).is_some() {
+                let widths: Vec<f64> = lines.iter().flat_map(|l| l.r().gaps.iter().map(|g| g.r().width()).collect::<Vec<_>>()).collect();
+                let gutters = widths.iter().filter(|w| **w > WIDE * letter).count();
+                return if 2 * gutters > widths.len() { letter } else { gap };
+            }
+            let again = word_gap_under(lines, WIDE * letter);
+            if again > 0.0 { again } else { letter / WIDE }
+        }
+        _ => gap,
+    }
+}
+
+/// How wide the page's letters are, in em: the median advance of its words of letters or digits, drawn on the page - an
+/// OCR layer's words are stretched to where they were read, and their advances say nothing. None without such words.
+fn letter_em(lines: &[Ln]) -> Option<f64> {
+    let widths: Vec<f64> = lines.iter().flat_map(|l| l.r().words.iter().filter_map(|w| {
+        let w = w.r();
+        let advance = w.raw.as_ref()?.r().advance?;
+        (w.painted() && w.lh > 0.0 && advance > 0.0 && w.text.chars().any(unicode::isalnum)).then(|| advance / w.lh)
+    }).collect::<Vec<_>>()).collect();
+    if widths.is_empty() { None } else { Some(py::median(widths)) }
+}
+
+/// word_gap_em, measured on the gaps at most widest em wide; 0 where the page has none.
+fn word_gap_under(lines: &[Ln], widest: f64) -> f64 {
     let is_word = |w: &Word| w.text.chars().filter(|&c| unicode::isalpha(c)).count() >= 2;
     let square = |g: &Gap| {
         let raw = g.right.r().raw.clone().unwrap();
@@ -866,7 +946,7 @@ pub fn word_gap_em(lines: &[Ln]) -> f64 {
         raw.brk.as_deref() == Some("typed") && wide(raw.space.as_deref().unwrap_or(""))
     };
     let squares = square_gap_em(lines);
-    let counts = |g: &Gap| !(squared(g) || square(g)) && (squares.is_none() || g.right.r().soi == g.left.r().soi + 1);
+    let counts = |g: &Gap| !(squared(g) || square(g)) && g.width() <= widest && (squares.is_none() || g.right.r().soi == g.left.r().soi + 1);
     let between_words: Vec<Vec<f64>> = lines.iter().map(|l| l.r().gaps.iter().filter(|g| {
         let g = g.r();
         counts(&g) && is_word(&g.left.r()) && is_word(&g.right.r())
@@ -881,7 +961,7 @@ pub fn word_gap_em(lines: &[Ln]) -> f64 {
         if let Some(s) = squares {
             return s;
         }
-        let all: Vec<f64> = lines.iter().flat_map(|l| l.r().gaps.iter().map(|g| g.r().width()).collect::<Vec<_>>()).collect();
+        let all: Vec<f64> = lines.iter().flat_map(|l| l.r().gaps.iter().map(|g| g.r().width()).collect::<Vec<_>>()).filter(|w| *w <= widest).collect();
         return if all.is_empty() { 0.0 } else { py::median(all) };
     }
     let estimate = py::median(smallest);
@@ -1408,14 +1488,18 @@ pub fn page_words(doc: &Document, n: usize, page: &Page, links: &[Link], own: Op
         res
     };
     // the pieces of lines that may decorate the text: the rules, the lines stroked thicker than a rule, and the strokes
-    // too short to be rules on their own
-    let pieces: Vec<LinePiece> = drawing.horizontals.iter().map(|r| {
+    // too short to be rules on their own. A line drawn in rules side by side is taken whole: the rules under the total of
+    // each year, a line's thickness apart, are the table's, though one of them is as wide as its number
+    let whole: Vec<Rule> = drawing.horizontals.iter().filter(|r| !drawing.parted.iter().any(|(_, rs)| rs.contains(r)))
+        .chain(drawing.parted.iter().map(|(line, _)| line)).copied().collect();
+    let pieces: Vec<LinePiece> = whole.iter().map(|r| {
         let key = (true, rule_key(*r));
         (*r, drawing.thickness.get(&key).copied().unwrap_or(0.0), drawing.seen.get(&key).and_then(|s| s.3), true)
     }).chain(drawing.lines.iter().map(|&(r, thick, colour)| (r, thick, colour, true)))
         .chain(drawing.strokes.iter().map(|&(r, thick, colour)| (r, thick, colour, false))).collect();
     let decoration = word_decorations(&raw_words, &pieces, Some(&shown));
-    drawing.horizontals.retain(|st| !decoration.contains(st));
+    let parted: Vec<Rule> = drawing.parted.iter().filter(|(line, _)| decoration.contains(line)).flat_map(|(_, rs)| rs.clone()).collect();
+    drawing.horizontals.retain(|st| !decoration.contains(st) && !parted.contains(st));
     // the images that stand on a line as glyphs go into it, measured against the page's word gap as the layout measures
     // it (inline_images)
     let not_bullets: Vec<Box4> = drawing.images.iter().copied().filter(|b| !drawing.bullets.contains(b)).collect();

@@ -182,6 +182,38 @@ pub fn axes_of(words: &[Wd], drawing: &Drawing, side: Option<K4>, past: bool) ->
                 if 2 * a.iter().filter(|w| neighbour(w)).count() > a.len() {
                     continue;
                 }
+                // the numbers of an axis stand alone in their line: with words between two of them they are cells in a
+                // table's column, the years over the rows of each year. A number between them is the axis's own, out of
+                // step with the others: 65 between 50 and 100, where a curve begins
+                let (lo, hi) = if horizontal {
+                    (py::min_of(a.iter().map(|w| w.r().y)), py::max_of(a.iter().map(|w| w.r().y + w.r().lh)))
+                } else {
+                    (py::min_of(a.iter().map(|w| w.r().x)), py::max_of(a.iter().map(|w| w.r().r)))
+                };
+                let first = pos(&a[0]) + a[0].r().lh / 2.0;
+                let last = pos(a.last().unwrap()) - a[0].r().lh / 2.0;
+                if words.iter().any(|w| {
+                    let u = w.r();
+                    let (u0, u1) = if horizontal { (u.y + u.lh / 4.0, u.y + u.lh / 2.0) } else { (u.x, u.r) };
+                    u.degrees == 0.0 && !of_a.contains(&u.id) && u.text.chars().any(unicode::isalpha) && overlaps(u0, u1, lo, hi)
+                        && first < pos(w) && pos(w) < last && !a.iter().any(|n| (pos(n) - pos(w)).abs() <= n.r().lh / 2.0)
+                }) {
+                    continue;
+                }
+                // a rule between a table's rows runs over or under all the words of a row, a grid line starts beside its
+                // number, and nothing else stands level with the number on it
+                let in_row = |w: &Wd, ts: &[K4]| -> bool {
+                    let n = w.r();
+                    !horizontal && ts.iter().any(|t| {
+                        overlaps(n.x, n.r, t.0, t.2) && words.iter().any(|u| {
+                            let u = u.r();
+                            !of_a.contains(&u.id) && u.degrees == 0.0 && (u.y - n.y).abs() <= n.lh / 2.0 && overlaps(u.x, u.r, t.0, t.2)
+                        })
+                    })
+                };
+                if 2 * a.iter().zip(&ticks).filter(|(w, t)| in_row(w, t)).count() > a.len() {
+                    continue;
+                }
                 // the box is around the numbers and all the rules level with them: ticks and grid lines that show the
                 // graph's area
                 let ks: Vec<K4> = a
@@ -232,6 +264,16 @@ fn is_mark(m: K4, passes: bool, h: f64, box_centres: &[(f64, f64)], w: f64, hs: 
 /// A rule stands at v, within a rule's thickness, and reaches from lo to hi.
 fn on_rule(v: f64, lo: f64, hi: f64, rules: &[Rule]) -> bool {
     rules.iter().any(|&(at, a, b)| (at - v).abs() <= RULE_THICK && a <= lo + RULE_THICK && b >= hi - RULE_THICK)
+}
+
+/// Two boxes stand in one column of cells: their left and their right edges are level, within a rule's thickness.
+fn one_column(m: K4, k: K4) -> bool {
+    (m.0 - k.0).abs() <= RULE_THICK && (m.2 - k.2).abs() <= RULE_THICK
+}
+
+/// Two boxes stand in one row of cells: their bottom and their top edges are level, within a rule's thickness.
+fn one_row(m: K4, k: K4) -> bool {
+    (m.1 - k.1).abs() <= RULE_THICK && (m.3 - k.3).abs() <= RULE_THICK
 }
 
 /// An empty cell: a box with text stands at the same height, or the box stands in a grid.
@@ -463,15 +505,33 @@ pub fn figures_of(blocks: &[Blk], drawing: &Drawing, h: f64, rotated: &[Blk]) ->
             marks.push((*m, false));
         }
     }
-    for m in &drawing.shapes {
-        if !curve.contains(&key4(*m))
-            && is_mark(*m, false, h, &box_centres, w_, hs)
-            && !empty_cell(*m, &with_text, drawing)
-            && !holds_text(*m, &rotated_centres)
-        {
-            marks.push((*m, true));
+    let empty: Vec<K4> = drawing
+        .shapes
+        .iter()
+        .filter(|m| {
+            !curve.contains(&key4(**m))
+                && is_mark(**m, false, h, &box_centres, w_, hs)
+                && !empty_cell(**m, &with_text, drawing)
+                && !holds_text(**m, &rotated_centres)
+        })
+        .copied()
+        .collect();
+    // a row of a table with no text in any of its cells: a cell with text stands in the column of one of them, over or
+    // under it. The air between two parts of a table, filled as the rows are, one box per cell. The cells of a row are
+    // level: where a box with text overlaps it from another column and is not level with it, the boxes are the parts of
+    // stacked bars, each as high as its value
+    let mut rows: Vec<K4> = vec![];
+    for m in &empty {
+        let stacked = || {
+            with_text.iter().any(|k| {
+                (k.2 <= m.0 || m.2 <= k.0) && py::min(m.3, k.3) - py::max(m.1, k.1) > RULE_THICK && !one_row(*m, *k)
+            })
+        };
+        if !rows.iter().any(|r| one_row(*m, *r)) && with_text.iter().any(|k| one_column(*m, *k)) && !stacked() {
+            rows.push(*m);
         }
     }
+    marks.extend(empty.into_iter().filter(|m| !rows.iter().any(|r| one_row(*m, *r))).map(|m| (m, true)));
     // the marks drawn to be measured - curves, images, fields, bars - stand before the axes
     let plotted_marks = marks.len();
     for (k, _) in axes_of(&all_words, drawing, None, false) {

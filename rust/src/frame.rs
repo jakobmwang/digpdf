@@ -1439,16 +1439,29 @@ pub fn read_in_mirror(chars: Vec<G>, mirror: bool) -> Vec<G> {
         // parts in a row written the same way - or without letters - are one text: a page's word gap measured on Hebrew
         // whose text layer sets a space inside its words is narrower than a word gap in English, and a Hebrew page's
         // title on a page read in a mirror came out word by word from the right
+        // The gutter between two parts is air, also where the file writes no space in it: a space of its own stands there,
+        // which no number reaches over - the years »2025 | 2025 | 2024« over three columns were put in order as one
+        // number, read from the left, and 2024 stood over the column of 2025
         let mut texts: Vec<(Option<i64>, Vec<usize>)> = vec![];
+        let mut gutters: HashSet<usize> = HashSet::default();
         for part in parts {
             let w = text_way(part.iter().flat_map(|&cl| pcs[cl].iter().map(|ch| bidi_kind(&ch.r()))));
             if let Some(last) = texts.last_mut().filter(|t| w.is_none() || t.0.is_none() || t.0 == w) {
                 last.0 = if w.is_none() { last.0 } else { w };
+                let end = *last.1.last().unwrap();
+                if drawn_glyph(&pcs[end][0].r()) {
+                    let edge = glyph_room(&pcs[end]).1;
+                    let air = Glyph { c: Some(" ".into()), r#gen: Some(true), l: Some(edge), r: Some(edge), ..pcs[end][0].r().copy() };
+                    pcs.push(vec![Rec::new(air)]);
+                    last.1.push(pcs.len() - 1);
+                }
+                gutters.insert(*last.1.last().unwrap());
                 last.1.extend(part);
             } else {
                 texts.push((w, part));
             }
         }
+        let drawn0 = |x: usize| drawn_glyph(&pcs[x][0].r());
         for (w, part) in texts.iter_mut() {
             let base = if w.is_none() && line.is_none() { mirror as i64 } else if w.is_none() { line.unwrap() } else { w.unwrap() };
             // a space between the groups of a number written in groups of three digits is the number's own separator
@@ -1457,7 +1470,9 @@ pub fn read_in_mirror(chars: Vec<G>, mirror: bool) -> Vec<G> {
             // text after it begins with - not a number's decimals: »١٧/٧ ١١٧/٧« are two values
             let mut kinds: Vec<&'static str> = part.iter().map(|&cl| bidi_class(&pcs[cl])).collect();
             for i in 1..part.len().saturating_sub(1) {
-                if !drawn0(part[i]) && ends_in_group(&token_at(i as i64 - 1, -1, part, &pcs))
+                if gutters.contains(&part[i]) {
+                    kinds[i] = "WS";
+                } else if !drawn0(part[i]) && ends_in_group(&token_at(i as i64 - 1, -1, part, &pcs))
                     && begins_with_group(&token_at(i as i64 + 1, 1, part, &pcs)) {
                     kinds[i] = "CS";
                 }

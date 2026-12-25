@@ -440,8 +440,8 @@ fn main() {
                         let rd = read::page_blocks(&doc, n, &pg, &links, Some(&own));
                         let d = &rd.drawing;
                         let fields: Vec<(f64, f64, f64, f64)> = d.fields.iter().map(|f| f.0).collect();
-                        let grids = grids::grid_tables(&rd.blocks, &d.horizontals, &d.verticals, rd.h, &d.thickness, &d.fill, &fields, &read::shown_images(d, rd.h));
-                        let gs: Vec<String> = grids.iter().map(|(t, ids)| {
+                        let grids = grids::grid_tables(&rd.blocks, &d.horizontals, &d.verticals, rd.h, &d.thickness, &d.fill, &d.shown_across(), &fields, &read::shown_images(d, rd.h), d.edges);
+                        let gs: Vec<String> = grids.iter().map(|(t, ids, _)| {
                             let mut sois: Vec<usize> = rd.blocks.iter().flat_map(|b| b.r().boxes.clone()).filter(|x| ids.contains(&x.id())).flat_map(|x| x.r().words.iter().map(|w| w.r().soi).collect::<Vec<_>>()).collect();
                             sois.sort();
                             format!("[{}, {}]", table_dump(t), to_string(&sois))

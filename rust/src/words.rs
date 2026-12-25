@@ -22,6 +22,18 @@ pub const NARROW: &str = "iljI.,:;'!|";
 pub const BROAD: &str = "abdeghmnopquwABCDEFGHKLMNOPQRSTUVWXYZ0123456789";
 /// x font size: a line whose median letter gap (beyond the font's advance) is at least this is letter-spaced
 pub const TRACKED: f64 = 0.05;
+/// x font size: the dots of a leader stand at one pitch but for the rounding of their places in the file. Of 3017 leaders
+/// that begin clear of the word before them, the first step differs from the others by 0.006 in one, and by 0.001 or
+/// less in the rest. A word's own full stop stands off it by 0.008 or more: »Digital Realty Trust, Inc. . . .«
+const PITCH_NOISE: f64 = 0.007;
+
+/// Four dots at xs, of which the last stands off the pitch of the three before it: an ellipsis and the full stop of its
+/// sentence, and no leader. »for all k = 0, 1, 2 . . . .«, whose first three dots stand 4.80 apart and the last 5.28.
+pub fn ellipsis_and_stop(xs: &[f64]) -> bool {
+    let [a, b, c, d] = xs else { return false };
+    let pitch = (c - a) / 2.0;
+    ((b - a) - (c - b)).abs() <= EDGE_NOISE * pitch && ((d - c) - pitch).abs() > EDGE_NOISE * pitch
+}
 /// x font size: on a letter-spaced line, a space pdfium generated is a word space only if its gap exceeds the
 /// tracking by this much
 pub const WORD_GAP: f64 = 0.125;
@@ -905,6 +917,40 @@ pub fn words_read(chars: &[G], right: bool, read_down: bool, mirror: bool, left:
             chars[m].w().dot = j - k > 3;
         }
         k = j.max(k + 1);
+    }
+    // the dots of a leader set apart, »Overlays . . . . 7«, stand at one pitch, within two em: the first of
+    // them is no full stop of the item and the last no point of the number, however close they stand (at_pitch). More
+    // than three stand apart from the item and the number: a sentence's full stop and the three dots after it are none
+    let stops: Vec<usize> = (0..chars.len()).filter(|&k| !space(&chars[k].r()) && chars[k].r().lh.is_some()).collect();
+    let step = |a: usize, b: usize| {
+        let (a, b) = (chars[stops[a]].r(), chars[stops[b]].r());
+        let d = b.ll.unwrap() - a.ll.unwrap();
+        (a.ch() == "." && b.ch() == "." && a.oy == b.oy && 0.0 < d && d <= 2.0 * a.size.unwrap_or(a.lh.unwrap())).then_some(d)
+    };
+    let mut k = 0;
+    while k + 1 < stops.len() {
+        let mut j = k + 1;
+        if let Some(d) = step(k, j) {
+            while j + 1 < stops.len() && step(j, j + 1).is_some_and(|e| (e - d).abs() <= EDGE_NOISE * chars[stops[k]].r().lh.unwrap()) {
+                j += 1;
+            }
+            let ends = [k > 0 && stops[k - 1] + 1 == stops[k], j + 1 < stops.len() && stops[j] + 1 == stops[j + 1]];
+            if j - k + 1 - ends.iter().filter(|e| **e).count() > 3 {
+                // »U.S. . . . .«: a word whose last letter stands after a full stop ends with its own
+                let word: Vec<G> = chars[..stops[k]].iter().rev().take(3).cloned().collect();
+                let short = word.windows(3).any(|w| w[1].r().ch() == "." && [&w[0], &w[2]].iter().all(|g| g.r().ch().chars().all(|c| c.is_alphabetic())));
+                // and so does a word whose full stop stands off the pitch of the dots after it, by more than those differ
+                // among themselves: »Inc. . . . .«, 0.528 em from the first dot where the dots stand 0.5 em apart
+                let steps: Vec<f64> = (k..j).filter_map(|m| step(m, m + 1)).collect();
+                let (lo, hi) = (py::min_of(steps[1..].iter().copied()), py::max_of(steps[1..].iter().copied()));
+                let off = py::max(steps[0] - hi, lo - steps[0]) > (hi - lo) + PITCH_NOISE * chars[stops[k]].r().size.unwrap_or(0.0);
+                let list = ellipsis_and_stop(&(k..=j).map(|m| chars[stops[m]].r().ll.unwrap()).collect::<Vec<_>>());
+                for &m in stops[k + (ends[0] && (short || off)) as usize..=j].iter().filter(|_| !list) {
+                    chars[m].w().dot = true;
+                }
+            }
+        }
+        k = if step(k, k + 1).is_some() && j > k + 1 { j } else { k + 1 };
     }
     // and where a word ends that pdfium wrote no space after (word_spaces, word_ends)
     let ends = word_ends(chars, &word_spaces(chars), letter_gap);

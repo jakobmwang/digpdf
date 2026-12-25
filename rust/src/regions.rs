@@ -4,7 +4,7 @@
 //! one after the other (read_groups); a table with one row read as layout columns (one_row), a row in a grid
 //! (grid_row) and rows that the rules join (rule_rows).
 use crate::bands::{bands_of, columns_of, counted, height_of, in_stream, inverted, out_of_place, turned, turned_in_stream};
-use crate::blocks::Blk;
+use crate::blocks::{ground, same_ground, Blk};
 use crate::boundaries::{is_bullet, numeric};
 use crate::charts::{text_box, value_box};
 use crate::drawing::{Rule, BASE_TOL};
@@ -15,7 +15,7 @@ use crate::hidden::WIDE;
 use crate::layout::{Bx, Ln};
 use crate::parts::{block_of, merge, replaced, style_key, BoxEdges, Edges, Part, Row, Rw, Table, Tb};
 use crate::py;
-use crate::records::{identical, one_of, yes, F};
+use crate::records::{identical, one_of, yes, Value, F};
 use crate::unicode;
 use crate::words::HALFWAY;
 use crate::maps::IndexMap;
@@ -229,41 +229,96 @@ pub fn passes(blocks: &[Blk], columns: &[Vec<Blk>], table: &[Vec<G2>], horizonta
     }).collect()
 }
 
-/// The boxes of the blocks k when every line of them is a value alone (value_box), else None.
-pub fn values_of(k: &[Blk]) -> Option<Vec<Bx>> {
-    if k.is_empty() || !k.iter().all(|b| {
-        let b = b.r();
-        b.frame.is_none() && !b.boxes.is_empty() && b.boxes.iter().all(|x| value_box(&x.r()))
-    }) {
-        return None;
-    }
-    Some(boxes_in(k))
+/// The box is an amount in brackets, a loss, as no running number is written: »(4,143)«, »(0.2)«.
+fn amount(x: &Bx) -> bool {
+    let x = x.r();
+    let t: Vec<char> = if x.words.len() == 1 { x.words[0].r().text.chars().collect() } else { vec![] };
+    t.len() > 4 && t[0] == '(' && t[t.len() - 1] == ')' && t[1..t.len() - 1].windows(3).any(|w| unicode::isdigit(w[0]) && ",.".contains(w[1]) && unicode::isdigit(w[2]))
+        && t[1..t.len() - 1].iter().all(|c| unicode::isdigit(*c) || ",.".contains(*c))
 }
 
-/// The boxes of the column k when it is a column of values: values alone (values_of) on two lines at least, and numbers
-/// among them - a side that is only numbers. A sign alone, »=« before a fraction, is none, nor is a column of bullets,
-/// »« before the items of a list. Else None.
-pub fn value_column(k: &[Blk]) -> Option<Vec<Bx>> {
-    let values = values_of(k)?;
-    let lines: HashSet<u64> = values.iter().map(|x| x.line_id()).collect();
-    if values.is_empty() || lines.len() < 2
-        || !values.iter().any(|x| x.r().words.iter().any(|w| w.r().text.chars().any(unicode::isdigit))) {
+/// The column k when it is a column of values: its values (value_box) on two lines at least, with numbers among them,
+/// and its heads - the lines of text in it, on fewer lines than the values. A sign alone, »=« before a fraction, is no
+/// such column, nor is a column of bullets, »« before the items of a list. Else None.
+///
+/// The heads are words or have numbers in them, »F- 1«, and are no letters of a formula. They stand over the values
+/// they name: »Page« over the page numbers of a table of contents, »Leased« under »2011« over a column of amounts, a
+/// year alone over them, and the same again over the next table under it. What stands in a value's place is a value.
+pub fn value_column(k: &[Blk]) -> Option<(Vec<Bx>, Vec<Bx>)> {
+    if k.is_empty() || !k.iter().all(|b| { let b = b.r(); b.frame.is_none() && !b.boxes.is_empty() }) {
         return None;
     }
-    Some(values)
+    let (mut values, others): (Vec<Bx>, Vec<Bx>) = boxes_in(k).into_iter().partition(|x| value_box(&x.r()) || amount(x));
+    let (heads, numbers): (Vec<Bx>, Vec<Bx>) = others.into_iter().partition(|x| text_box(&x.r()));
+    let count = |xs: &[Bx]| xs.iter().map(|x| x.line_id()).collect::<HashSet<u64>>().len();
+    // a number in brackets alone, »(3)«, is a loss among amounts and a running number among no others
+    if !numbers.is_empty() && (count(&numbers) >= count(&values)
+        || !numbers.iter().all(|x| x.r().words.len() == 1 && x.r().words[0].r().text.starts_with('('))) {
+        return None;
+    }
+    values.extend(numbers);
+    if values.is_empty() {
+        return None;
+    }
+    let named = |x: &Bx| x.r().words.iter().any(|w| {
+        let w = w.r();
+        w.text.chars().filter(|&c| unicode::isalpha(c)).count() > 1 || w.text.chars().any(unicode::isdigit)
+    });
+    // a text under a number and no wider than a number stands for one, »n/a« under »5.25%« - but not where it is the
+    // first of several on its line of the column: that names those after it
+    let all = boxes_in(k);
+    let names = |x: &Bx| {
+        let on: Vec<&Bx> = all.iter().filter(|y| y.line_id() == x.line_id()).collect();
+        on.len() > 1 && on.iter().all(|y| y.x() >= x.x())
+    };
+    let first = py::max_of(values.iter().map(|x| x.baseline()));
+    let widest = py::max_of(values.iter().filter(|x| x.r().words.len() == 1).map(|x| x.rt() - x.x()).chain([0.0]));
+    let (none, mut heads): (Vec<Bx>, Vec<Bx>) = heads.into_iter().partition(|x| x.baseline() < first && x.rt() - x.x() <= widest && !names(x));
+    // the column is one of numbers: a list of names under »2004 (326)« is none. What is written over again counts once, and
+    // a number with its unit or its mark, »38.1 a«, is one. And a letter alone is one of a formula's, but among numbers on
+    // twice as many lines or more
+    let begins = |t: &str| t.chars().find(|c| unicode::isalnum(*c)).is_some_and(unicode::isdigit);
+    let words: HashSet<String> = none.iter().map(|x| x.r().text()).filter(|t| !begins(t)).collect();
+    if count(&values) < words.len() || !none.iter().all(named) && count(&values) < 2 * count(&none) {
+        return None;
+    }
+    values.extend(none);
+    // years over the amounts name them, as words do: »2003« over »6.00%« and »4.50%«
+    let year = |x: &Bx| crate::tables::year(&x.r().text());
+    if py::max_by_key(values.iter(), |x| x.baseline()).is_some_and(year) {
+        let (years, amounts): (Vec<Bx>, Vec<Bx>) = values.iter().cloned().partition(year);
+        if count(&amounts) > count(&years) + count(&heads) {
+            heads.extend(years);
+            values = amounts;
+        }
+    }
+    let number = |c: char| unicode::isdigit(c) || unicode::category(c) == "Sc";
+    if count(&values) < 2 || count(&heads) >= count(&values)
+        || !values.iter().any(|x| x.r().words.iter().any(|w| w.r().text.chars().any(number)))
+        || !heads.iter().all(named)
+        || !values.iter().chain(&heads).all(|x| { let x = x.r(); x.turned == 0.0 && !x.formula_box && !x.garbled && !x.built() }) {
+        return None;
+    }
+    Some((values, heads))
 }
 
-/// The text box of texts that the value box x stands beside on its line, or None: the nearest of those on its line. A
-/// value is set on the line it belongs to, sharing its baseline (BASE_TOL, in the smaller of the two heights), and the
+/// Where each of the boxes stands: its baseline, its height, its left edge and its right.
+fn places(xs: &[Bx]) -> Vec<(f64, f64, f64, f64)> {
+    xs.iter().map(|x| (x.baseline(), x.lh(), x.x(), x.rt())).collect()
+}
+
+/// The text of texts (places) that the value box x stands beside on its line, or None: the nearest of those on its
+/// line. A value is set on the line it belongs to, sharing its baseline (BASE_TOL, in the smaller of the two heights), and the
 /// slice of a line (lines_of) reaches further: »2« set larger than the layers of a borehole reached up into the slice
 /// of the first layer's second line, and shares its own layer's baseline, while »10«, the second chapter of »Rapports
 /// des contrôleurs légaux des comptes sur les comptes sociaux et les comptes consolidés«, is set half a line under the
 /// item's last line, in the column's own spacing. A bold number set a point off the item it names shares its baseline
-/// (»464 | Bilanz«). And the value belongs to the text it is set beside: the numbers of the explanations of a payslip
+/// (»464 | Bilanz«). And the value belongs to the text it is set beside: the numbers of a list of explanations
 /// stand beside them, far from the title across the page whose baseline two of them share.
-pub fn stands_on(x: &Bx, texts: &[Bx]) -> Option<Bx> {
-    let on = texts.iter().filter(|y| (y.baseline() - x.baseline()).abs() <= BASE_TOL * py::min(x.lh(), y.lh()));
-    py::min_by_key(on, |y| py::max(x.x() - y.rt(), y.x() - x.rt())).cloned()
+fn stands_on(x: &Bx, texts: &[(f64, f64, f64, f64)]) -> Option<usize> {
+    let (y0, h, x0, x1) = (x.baseline(), x.lh(), x.x(), x.rt());
+    let on = (0..texts.len()).filter(|&k| (texts[k].0 - y0).abs() <= BASE_TOL * py::min(h, texts[k].1));
+    py::min_by_key(on, |&k| py::max(x0 - texts[k].3, texts[k].2 - x1))
 }
 
 /// Each of the blocks with a value on its lines (lines: the ids of the lines the values stand on) has one on its first
@@ -289,9 +344,12 @@ pub fn at_items(lines: &HashSet<u64>, blocks: &[Blk]) -> bool {
 }
 
 /// Stream writes the values apart from the lines they stand on (line: a value's line): of the blocks' words in
-/// stream order, none of the values comes right before or right after a word of text on its own line. The page numbers
-/// of a table of contents that stream writes in a block of their own, all before the items or all after them.
-pub fn written_apart(values: &[Bx], blocks: &[Blk], line: &dyn Fn(&Bx) -> u64) -> bool {
+/// stream order, none of the values comes right before or right after a word of text on its own line - the page numbers
+/// of a table of contents that stream writes in a block of their own, all before the items or all after them - or
+/// stream writes them in one go, no line of text between two of them but their own columns' heads (heads), beside
+/// several blocks of text: from the last label of a table it may go straight on to the value beside it, the last of
+/// its column. The two lines of an item's number beside one paragraph, »3-« over »2«, are one cell.
+pub fn written_apart(values: &[Bx], heads: &[Bx], blocks: &[Blk], line: &dyn Fn(&Bx) -> u64) -> bool {
     let mut order: Vec<(usize, Bx)> = vec![];
     for b in blocks {
         if b.r().frame.is_some() {
@@ -305,20 +363,21 @@ pub fn written_apart(values: &[Bx], blocks: &[Blk], line: &dyn Fn(&Bx) -> u64) -
     }
     order.sort_by_key(|o| o.0);
     let place: HashMap<usize, usize> = order.iter().enumerate().map(|(i, (s, _))| (*s, i)).collect();
-    for x in values {
+    let ends = |x: &Bx| {
         let sois: Vec<usize> = x.r().words.iter().map(|w| w.r().soi).collect();
-        let lo = place[sois.iter().min().unwrap()] as i64 - 1;
-        let hi = place[sois.iter().max().unwrap()] as i64 + 1;
-        for k in [lo, hi] {
-            if 0 <= k && (k as usize) < order.len() {
-                let y = &order[k as usize].1;
-                if y.line_id() == line(x) && text_box(&y.r()) {
-                    return false;
-                }
-            }
-        }
-    }
-    true
+        (place[sois.iter().min().unwrap()], place[sois.iter().max().unwrap()])
+    };
+    // the numbers say it: a text in a number's place (value_column) stands beside texts of its own row
+    let apart = values.iter().filter(|x| !text_box(&x.r())).all(|x| {
+        let (lo, hi) = ends(x);
+        [lo.checked_sub(1), Some(hi + 1)].into_iter().flatten().filter_map(|k| order.get(k))
+            .all(|(_, y)| y.line_id() != line(x) || !text_box(&y.r()))
+    });
+    let (lo, hi) = (values.iter().map(|x| ends(x).0).min(), values.iter().map(|x| ends(x).1).max());
+    let own: HashSet<u64> = heads.iter().chain(values).map(|x| x.id()).collect();
+    let lines: HashSet<u64> = values.iter().map(line).collect();
+    let several = blocks.iter().filter(|b| b.r().boxes.iter().any(|x| lines.contains(&x.line_id()) && text_box(&x.r()) && !own.contains(&x.id()))).count() > 1;
+    apart || several && lo.zip(hi).is_some_and(|(lo, hi)| order[lo..=hi].iter().all(|(_, y)| own.contains(&y.id()) || !text_box(&y.r())))
 }
 
 /// The layout columns K, where a column of values stands on the lines of the text beside it: a column of values
@@ -332,43 +391,218 @@ pub fn written_apart(values: &[Bx], blocks: &[Blk], line: &dyn Fn(&Bx) -> u64) -
 /// running head stand apart (read_page). The column joins the one beside it whose text its values stand beside: the
 /// page numbers between the two columns of a contents, »212 | Allgemeine Informationen«, stand nearer to the right
 /// column's items than to the left column's on the lines they share.
-pub fn on_their_lines(k_: &[Vec<Blk>], blocks: &[Blk]) -> Vec<Vec<Blk>> {
+///
+/// So is a table read that stream writes column by column: first all the labels, then the amounts of 2011, then those
+/// of 2010. Each column of amounts stands under its heads (value_column), on the lines of the labels (labelled) - the
+/// nearest column of text past the other columns of values - and the columns between the two stand in the same rows.
+/// Two columns are a table's as well where the page draws its rows across them (striped), and a column of text beside
+/// one that is read in rows is the table's where its cells stand in those rows (in_rows): »Location« and »Fuel« beside
+/// the names and the numbers of a list of power plants. Two columns of running text are none of this.
+///
+/// The first of the two, numbers alone beside the text next to them, is what stream is held against where it chooses
+/// between the bands and the columns; a table's columns (tabular) are joined after it. That a column belongs to another
+/// is no reason to read the rest in columns. Gives the columns after the first and after both.
+pub fn on_their_lines(k_: &[Vec<Blk>], blocks: &[Blk]) -> (Vec<Vec<Blk>>, Vec<Vec<Blk>>) {
     let mut k_: Vec<Vec<Blk>> = k_.to_vec();
     let own = |k: &[Blk]| -> Vec<Blk> { k.iter().filter(|b| !(b.r().footer || b.r().header)).cloned().collect() };
     let texts = |k: &[Blk]| -> Vec<Bx> {
-        own(k).iter().filter(|b| b.r().frame.is_none()).flat_map(|b| b.r().boxes.clone()).filter(|x| text_box(&x.r())).collect()
+        // the lines of a block of text, most of its lines, are text, also one that holds a year or a number alone: »… in
+        // the period ended December 31, | 2017«
+        let text = |b: &Blk| 2 * b.r().boxes.iter().filter(|x| text_box(&x.r())).count() > b.r().boxes.len();
+        own(k).iter().filter(|b| b.r().frame.is_none()).flat_map(|b| { let all = text(b); b.r().boxes.iter().filter(|x| text_box(&x.r()) || all && !x.r().words.is_empty()).cloned().collect::<Vec<_>>() }).collect()
     };
-    let mut i = 0;
-    while k_.len() > 1 && i < k_.len() {
-        let values = value_column(&own(&k_[i])).unwrap_or_default();
-        let mut ts: Vec<(usize, Bx)> = vec![];
-        for j in [i as i64 - 1, i as i64 + 1] {
-            if 0 <= j && (j as usize) < k_.len() {
-                for y in texts(&k_[j as usize]) {
-                    ts.push((j as usize, y));
+    // a column with no text of its own to stand beside: values, or signs, or marks alone - »(b)«, the note to a number in
+    // the column before it, names no row
+    let mark = |x: &Bx| { let x = x.r(); x.words.len() == 1 && crate::write::list_marker(&x.words[0]) };
+    let mut bare: Vec<bool> = k_.iter().map(|k| texts(k).iter().all(mark) || value_column(&own(k)).is_some()).collect();
+    // the columns read as the rows of a table
+    let mut rows: Vec<bool> = vec![false; k_.len()];
+    let mut beside_text: Vec<Vec<Blk>> = vec![];
+    let (mut tabular, mut i) = (false, 0);
+    loop {
+        if i >= k_.len() || k_.len() < 2 {
+            if tabular {
+                break;
+            }
+            beside_text = k_.clone();
+            (tabular, i) = (true, 0);
+            continue;
+        }
+        let (values, column_heads) = if rows[i] { (vec![], vec![]) } else { value_column(&own(&k_[i])).unwrap_or_default() };
+        if !tabular && !column_heads.is_empty() {
+            i += 1;
+            continue;
+        }
+        // the nearest column of text on each side, past the other columns of values
+        let named_by = (0..i).rev().find(|&j| !bare[j]);
+        let left = named_by.filter(|&j| tabular || j + 1 == i);
+        let right = (i + 1..k_.len()).find(|&j| !bare[j]).filter(|&j| tabular || j == i + 1);
+        // a value's text is the nearest on its line, on either side - but a block of text after the values, with several
+        // of them on its lines, is no list of what they number: the text before them names them, »Basic | 50,789 | …«
+        // beside a paragraph in the next layout column
+        let beside_of = |sides: &[Option<usize>]| {
+            let ts: Vec<(usize, Bx)> = sides.iter().flatten().flat_map(|&j| texts(&k_[j]).into_iter().map(move |y| (j, y))).collect();
+            let at = places(&ts.iter().map(|(_, y)| y.clone()).collect::<Vec<Bx>>());
+            let found: Vec<Option<usize>> = values.iter().map(|x| stands_on(x, &at)).collect();
+            let js: HashSet<usize> = found.iter().flatten().map(|&k| ts[k].0).collect();
+            let beside: IndexMap<u64, Option<Bx>> = values.iter().zip(&found).map(|(x, k)| (x.id(), k.map(|k| ts[k].1.clone()))).collect();
+            (beside, js)
+        };
+        let (mut beside, mut js) = beside_of(&[left, right]);
+        let several = |beside: &IndexMap<u64, Option<Bx>>, j: usize| {
+            let on: HashSet<u64> = beside.values().flatten().map(|y| y.line_id()).collect();
+            k_[j].iter().any(|b| b.r().boxes.iter().filter(|x| on.contains(&x.line_id())).count() > 1)
+        };
+        if named_by.is_some() && right.is_some_and(|r| js.contains(&r) && several(&beside, r)) {
+            let before = beside_of(&[named_by]);
+            if !before.1.is_empty() && labelled(&values, &before.0, !column_heads.is_empty(), true) {
+                if !tabular {
+                    i += 1;
+                    continue;
+                }
+                (beside, js) = before;
+            }
+        }
+        // a row's name may stand in the column before, that of the items' numbers: »SIGNATURES« under »ITEM 16.«
+        if let (Some(j), 1) = (named_by, js.len()) {
+            let before: Vec<Bx> = (0..j).rev().find(|&c| !bare[c]).map(|c| texts(&k_[c])).unwrap_or_default();
+            let at = places(&before);
+            if js.contains(&j) {
+                for x in &values {
+                    if beside[&x.id()].is_none() {
+                        beside.insert(x.id(), stands_on(x, &at).map(|k| before[k].clone()));
+                    }
                 }
             }
         }
-        let side: HashMap<u64, usize> = ts.iter().map(|(j, y)| (y.id(), *j)).collect();
-        let ys: Vec<Bx> = ts.iter().map(|(_, y)| y.clone()).collect();
-        let beside: IndexMap<u64, Option<Bx>> = values.iter().map(|x| (x.id(), stands_on(x, &ys))).collect();
-        let js: HashSet<usize> = beside.values().flatten().map(|y| side[&y.id()]).collect();
-        if values.is_empty() || beside.values().any(|y| y.is_none()) || js.len() != 1 {
+        if values.is_empty() || js.len() != 1 || !labelled(&values, &beside, !column_heads.is_empty(), tabular) {
             i += 1;
             continue;
         }
         let j = *js.iter().next().unwrap();
         let lines: HashSet<u64> = beside.values().flatten().map(|y| y.line_id()).collect();
-        let items: Vec<Blk> = own(&k_[j]).into_iter().filter(|b| b.r().frame.is_none()).collect();
-        if !at_items(&lines, &items) || !written_apart(&values, blocks, &|x: &Bx| beside[&x.id()].as_ref().unwrap().line_id()) {
+        // past other columns, the text after the values is what they number, item by item: the years before the first
+        // column of a table are no numbers of the paragraph in the next layout column
+        if j > i + 1 && several(&beside, j) {
             i += 1;
             continue;
         }
-        let moved = k_[i].clone();
-        k_[j].extend(moved);
-        k_.remove(i);
+        // one block of values beside one block of text with about twice its lines or more: a cell over several lines
+        // beside another, »685 04« over »-059« beside the three lines of its title, and no lines of their own - unless
+        // they are running numbers, »1« over »2«, which begin an item each
+        let among = |k: &[Blk], xs: &dyn Fn(&Bx) -> bool| own(k).into_iter().filter(|b| b.r().boxes.iter().any(xs)).collect::<Vec<Blk>>();
+        let (vs, ls) = (among(&k_[i], &|x| beside.contains_key(&x.id())), among(&k_[j], &|x| lines.contains(&x.line_id()) && text_box(&x.r())));
+        let running = |b: &Blk| {
+            let ns: Vec<Option<u32>> = b.r().boxes.iter().map(|x| x.r().text().parse().ok()).collect();
+            ns.windows(2).all(|w| w[0].is_some() && w[1] == w[0].map(|n| n + 1))
+        };
+        if vs.len() == 1 && ls.len() == 1 && !running(&vs[0]) && ls[0].r().boxes.len() + 1 >= 2 * vs[0].r().boxes.len()
+            && ls[0].r().boxes.len() > vs[0].r().boxes.len() {
+            i += 1;
+            continue;
+        }
+        let items: Vec<Blk> = own(&k_[j]).into_iter().filter(|b| b.r().frame.is_none()).collect();
+        if !at_items(&lines, &items) || !written_apart(&values, &column_heads, blocks, &|x: &Bx| beside[&x.id()].as_ref().map_or(x.line_id(), |y| y.line_id())) {
+            i += 1;
+            continue;
+        }
+        // the columns between the two stand in the same rows
+        let (a, b) = (i.min(j), i.max(j));
+        let joined: Vec<Blk> = flat(&k_[a..=b]);
+        k_.splice(a..=b, [joined]);
+        bare.splice(a..=b, [false]);
+        rows.splice(a..=b, [true]);
+        i = a + 1;
     }
-    k_
+    let mut i = 0;
+    while i + 1 < k_.len() {
+        let (a, b) = (own(&k_[i]), own(&k_[i + 1]));
+        if striped(&a, &b) || rows[i] != rows[i + 1] && (rows[i] && in_rows(&b, &a) || rows[i + 1] && in_rows(&a, &b)) {
+            let next = k_.remove(i + 1);
+            k_[i].extend(next);
+            rows.remove(i + 1);
+            rows[i] = true;
+            i = i.saturating_sub(1);
+        } else {
+            i += 1;
+        }
+    }
+    (beside_text, k_)
+}
+
+/// x the glyphs' height: how far the baselines of one row stand apart from cell to cell, by the font and the size each
+/// is set in - three times the noise of an edge
+const SET_ON: f64 = 3.0 * EDGE_NOISE;
+
+/// The values stand on the lines of the texts that name them (beside: a value's text, stands_on). Under heads, a value
+/// may stand on a line of its own - a year among the heads, a sum with no label - but no two such lines follow each
+/// other under the first text: the text beside them has ended, or runs on in lines of its own.
+///
+/// And in a table (tabular) they are set on those lines: from one value to the next, a value stands as far over or under its text's line,
+/// within SET_ON of the glyphs' height. The lines of a paragraph and the rows of a table in the layout column beside it
+/// have spacings of their own, and drift against each other from line to line: »percent of the institutions; however,
+/// …« 0.15 of the height over »14-17 | 231,000 | 1.3«, the next line level with »18-19«, and the third under it 0.33
+/// under »22-24«. And numbers set on a picture stand level with the lines of the list beside it only by chance.
+fn labelled(values: &[Bx], beside: &IndexMap<u64, Option<Bx>>, headed: bool, tabular: bool) -> bool {
+    let at = |x: &Bx| beside.get(&x.id()).and_then(|y| y.clone());
+    // the values' lines from the top, each with its text
+    let mut lines: Vec<(Bx, Option<Bx>)> = vec![];
+    for x in py::sorted_by_key(values.iter().cloned(), |x| -x.baseline()) {
+        match lines.last_mut().filter(|l| (l.0.baseline() - x.baseline()).abs() <= BASE_TOL * py::min(l.0.lh(), x.lh())) {
+            Some(l) => l.1 = l.1.take().or(at(&x)),
+            None => { let y = at(&x); lines.push((x, y)) }
+        }
+    }
+    let Some(first) = lines.iter().position(|l| l.1.is_some()) else { return false };
+    let off: Vec<f64> = lines.iter().filter_map(|(x, y)| y.as_ref().map(|y| (x.baseline() - y.baseline()) / py::min(x.lh(), y.lh()))).collect();
+    let drifts = tabular && off.windows(2).any(|w| (w[0] - w[1]).abs() > SET_ON);
+    !drifts && (headed || lines.iter().all(|l| l.1.is_some())) && !lines[first..].windows(2).any(|w| w[0].1.is_none() && w[1].1.is_none())
+}
+
+/// The column k stands in the rows of the table t beside it: its blocks are cells - most of them one line, or values
+/// one under the other - and each begins on a line of the table's, but the heads over the table's own: set on it, as
+/// far over or under it as the others within SET_ON to each side, not beside it by chance - the numbers on a
+/// picture, beside the list that explains them.
+fn in_rows(k: &[Blk], t: &[Blk]) -> bool {
+    if !k.iter().chain(t).all(|b| { let b = b.r(); b.frame.is_none() && !b.boxes.is_empty() && !turned(&b) })
+        || 2 * k.iter().filter(|b| { let b = b.r(); b.boxes.len() == 1 || b.boxes.iter().all(|x| value_box(&x.r()) || amount(x)) }).count() <= k.len() {
+        return false;
+    }
+    let lines = places(&boxes_in(t));
+    let top = py::max_of(lines.iter().map(|l| l.0));
+    let off: Vec<Option<f64>> = k.iter().map(|b| {
+        let x = top_box(b);
+        stands_on(&x, &lines).map(|n| (x.baseline() - lines[n].0) / py::min(x.lh(), lines[n].1))
+    }).collect();
+    let set: Vec<f64> = off.iter().flatten().copied().collect();
+    !set.is_empty() && py::max_of(set.iter().copied()) - py::min_of(set.iter().copied()) <= WIDE * SET_ON
+        && k.iter().zip(&off).all(|(b, o)| o.is_some() || top_box(b).baseline() > top)
+}
+
+/// The page draws the rows of a table across the two columns: the lines that hold a cell of each stand on one ground on
+/// both sides, and it changes from a stripe to the paper and back to the same stripe. One of the columns at least is one
+/// of cells: most of its blocks are one line.
+fn striped(a: &[Blk], b: &[Blk]) -> bool {
+    let plain = |k: &[Blk]| k.iter().all(|b| { let b = b.r(); b.frame.is_none() && !b.boxes.is_empty() && !turned(&b) });
+    let short = |k: &[Blk]| 2 * k.iter().filter(|b| b.r().boxes.len() == 1).count() > k.len();
+    if !plain(a) || !plain(b) || !(short(a) || short(b)) {
+        return false;
+    }
+    let (xs, ys) = (boxes_in(a), boxes_in(b));
+    let at = places(&ys);
+    let mut grounds: Vec<Value> = vec![];
+    for x in py::sorted_by_key(xs, |x| -x.baseline()) {
+        let (y0, h) = (x.baseline(), x.lh());
+        for (_, y) in at.iter().zip(&ys).filter(|(p, _)| (p.0 - y0).abs() <= BASE_TOL * py::min(h, p.1)) {
+            match (ground(&x), ground(y)) {
+                (Some(p), Some(q)) if same_ground(p.clone(), q.clone()) => grounds.push(p),
+                _ => return false,
+            }
+        }
+    }
+    grounds.dedup_by(|p, q| same_ground(p.clone(), q.clone()));
+    let paper = |g: &Value| same_ground(g.clone(), Value::None);
+    grounds.windows(3).any(|w| !paper(&w[0]) && paper(&w[1]) && same_ground(w[0].clone(), w[2].clone()))
 }
 
 /// The rows of one band where values stand on the lines of the text beside them (on_their_lines), or None: the columns
@@ -382,45 +616,56 @@ pub fn on_their_lines(k_: &[Vec<Blk>], blocks: &[Blk]) -> Vec<Vec<Blk>> {
 /// Where the text has rows of its own (rowed: stream reads it as rows across its columns, passes), each of its blocks
 /// is a row's cell, and the values stand in its rows only one to a block of each column: two numbers on the lines of
 /// one layer of a borehole, »11« and »14«, where »14« stands beside the layer's second line and the page draws it to
-/// the layer under it with a leader line, are no rows of the layer's.
-pub fn with_values(blocks: &[Blk], columns: &[Vec<Blk>], rowed: bool) -> Option<Vec<Rw>> {
+/// the layer under it with a leader line, are no rows of the layer's. But a block with a value on each of its lines is
+/// several items that stream gives as one: »Business« over »Risk Factors« over »Properties«, each with its page.
+///
+/// Where the band's layout columns were joined (joined: on_their_lines), that stream writes the values apart is known.
+pub fn with_values(blocks: &[Blk], columns: &[Vec<Blk>], rowed: bool, joined: bool) -> Option<Vec<Rw>> {
     let cols: Vec<&Vec<Blk>> = columns.iter().filter(|k| value_column(k).is_some()).collect();
-    let rest: Vec<Blk> = blocks.iter().filter(|b| !cols.iter().any(|k| one_of(b, k))).cloned().collect();
+    // the columns' heads are cells of their own, a line each
+    let mut heads: Vec<Blk> = vec![];
+    let mut values: Vec<Bx> = vec![];
+    for k in &cols {
+        let (v, h) = value_column(k).unwrap();
+        values.extend(v);
+        heads.extend(h.into_iter().map(|x| block_of(vec![x])));
+    }
+    let mut rest: Vec<Blk> = blocks.iter().filter(|b| !cols.iter().any(|k| one_of(b, k))).cloned().collect();
     if cols.is_empty() || rest.iter().any(|b| b.r().frame.is_some() || turned(&b.r())) {
         return None;
     }
     let texts: Vec<Bx> = boxes_in(&rest).into_iter().filter(|x| text_box(&x.r())).collect();
-    let mut beside: HashMap<u64, Option<Bx>> = HashMap::default();
-    for k in &cols {
-        for x in value_column(k).unwrap() {
-            let y = stands_on(&x, &texts);
-            beside.insert(x.id(), y);
-        }
-    }
-    let on = |x: &Bx| -> Option<Ln> { beside[&x.id()].as_ref().map(|y| y.r().line()) };
-    let values: Vec<Bx> = cols.iter().flat_map(|k| value_column(k).unwrap()).collect();
-    if values.iter().any(|x| on(x).is_none()) {
+    let at = places(&texts);
+    let beside: HashMap<u64, Option<Bx>> = values.iter().map(|x| (x.id(), stands_on(x, &at).map(|k| texts[k].clone()))).collect();
+    let alone = beside.values().filter(|y| y.is_none()).count();
+    if if heads.is_empty() { alone > 0 } else { 2 * alone >= values.len() } {
         return None;
     }
+    let on = |x: &Bx| -> Ln { beside[&x.id()].as_ref().map_or_else(|| x.r().line(), |y| y.r().line()) };
     let mut lines: IndexMap<u64, Ln> = IndexMap::default();
     for x in &values {
-        let l = on(x).unwrap();
+        let l = on(x);
         lines.insert(l.id(), l);
     }
     let keys: HashSet<u64> = lines.keys().copied().collect();
-    if lines.len() < 2 || !written_apart(&values, blocks, &|x: &Bx| on(x).unwrap().id()) || !at_items(&keys, &rest) {
+    if lines.len() < 2 || !joined && !written_apart(&values, &boxes_in(&heads), blocks, &|x: &Bx| on(x).id()) || !at_items(&keys, &rest) {
         return None;
     }
     if rowed && cols.iter().any(|k| {
-        let vs: HashSet<u64> = value_column(k).unwrap().iter().map(|x| on(x).unwrap().id()).collect();
-        rest.iter().any(|b| vs.intersection(&b.r().boxes.iter().map(|x| x.line_id()).collect()).count() > 1)
+        let vs: HashSet<u64> = value_column(k).unwrap().0.iter().map(|x| on(x).id()).collect();
+        rest.iter().any(|b| {
+            let own: HashSet<u64> = b.r().boxes.iter().map(|x| x.line_id()).collect();
+            let on = vs.intersection(&own).count();
+            on > 1 && on < own.len()
+        })
     }) {
         return None;
     }
+    rest.extend(heads);
     // line.id -> the row's cells
     let mut rows: IndexMap<u64, Vec<Blk>> = IndexMap::default();
     for x in &values {
-        rows.entry(on(x).unwrap().id()).or_default().push(block_of(vec![x.clone()]));
+        rows.entry(on(x).id()).or_default().push(block_of(vec![x.clone()]));
     }
     for b in &rest {
         // the lines the block stands on that have a row (lines grows as blocks without one add theirs)
@@ -802,6 +1047,52 @@ pub fn value(b: &Blk) -> bool {
         let t = &w.r().text;
         t.chars().any(unicode::isdigit) && !t.chars().any(unicode::isalpha)
     })
+}
+
+/// The columns are the cells of one row the page draws: the nearest rules over and under the text of each stand at the
+/// same two heights, no rule is drawn between them, and the first column has one line, the row's name - »S1-7« beside
+/// »Merkmale der Fremdarbeitskräfte des Unternehmens« and two lines of titles with their page numbers. A whole table
+/// between the rule under its head and the rule under its last row has a name for each row. The rules have to be drawn
+/// between rows, not only over and under a table: a third one stands over or under the two, over every column as they do,
+/// no further from them than they stand apart.
+fn drawn_row(columns: &[Vec<Blk>], horizontals: &[Rule]) -> bool {
+    if columns.len() < 2 || !columns.iter().flatten().all(plain) {
+        return false;
+    }
+    let level = |a: &Bx, c: &Bx| (a.r().baseline() - c.r().baseline()).abs() < a.r().lh() / 2.0;
+    let name = boxes_in(&columns[0]);
+    if name.is_empty() || !name.iter().all(|x| level(&name[0], x)) {
+        return false;
+    }
+    // a line that goes over the air between two texts on another line of its column makes the column a table of its own,
+    // with a cell over two columns: »Geschäftsmodell, Wertschöpfungskette und ...« over »↗ | Ziele und Strategien«
+    let spans = |k: &[Blk]| {
+        let b = boxes_in(k);
+        b.iter().any(|a| b.iter().any(|c| a.rt() < c.x() && level(a, c) && b.iter().any(|o| !level(a, o) && o.x() < a.rt() && c.x() < o.rt())))
+    };
+    if columns.iter().any(|k| spans(k)) {
+        return false;
+    }
+    let tol = EDGE_NOISE * py::max_of(columns.iter().flat_map(|k| boxes_in(k)).map(|x| x.lh()));
+    // the heights of the rules drawn over or under a column
+    let own: Vec<Vec<f64>> = columns.iter()
+        .map(|k| horizontals.iter().filter(|h| overlaps(h.1, h.2, min_x(k), max_r(k))).map(|h| h.0).collect()).collect();
+    let edges = |k: &[Blk], own: &[f64]| -> Option<(f64, f64)> {
+        let ys: Vec<f64> = boxes_in(k).iter().map(|x| x.baseline()).collect();
+        let (lo, hi) = (py::min_of(ys.iter().copied()), py::max_of(ys.iter().copied()));
+        let over = own.iter().copied().filter(|&y| y > hi).fold(f64::INFINITY, f64::min);
+        let under = own.iter().copied().filter(|&y| y < lo).fold(f64::NEG_INFINITY, f64::max);
+        (over.is_finite() && under.is_finite() && !own.iter().any(|&y| lo <= y && y <= hi)).then_some((under, over))
+    };
+    let all: Option<Vec<(f64, f64)>> = columns.iter().zip(&own).map(|(k, o)| edges(k, o)).collect();
+    let Some(e) = all else { return false };
+    let (under, over) = e[0];
+    if !e.iter().all(|x| (x.0 - under).abs() <= tol && (x.1 - over).abs() <= tol) {
+        return false;
+    }
+    let apart = over - under + tol;
+    own[0].iter().any(|&y| (over + tol < y && y <= over + apart || under - apart <= y && y < under - tol)
+        && own.iter().all(|o| o.iter().any(|&z| (z - y).abs() <= tol)))
 }
 
 /// The cell the rules draw around the block over several rows of a table, as (bottom, top, left, right), or None: the
@@ -1363,9 +1654,10 @@ pub fn between_rows(b_: &[Vec<Blk>], n: usize, band: &[Blk], g: &Group, vertical
 // within a glyph height, as a heading or an introduction over the table under it does, or it stands centred over the
 // rows under it, as a title does - »LIA-Arrays« over its matrix, under the matrices of »BV« and »LIA« side by side. A
 // line inside one of the panels side by side that the group reaches over is the panel's, »What is included in:« in the
-// middle one of three. And a heading, a title or a sentence has words: a line of numbers is a value, »60%« on the axis
+// middle one of three. Nor does a line end the table where a vertical rule between two of its columns goes from its last
+// row down through the line and the row under it: »Per share data—assuming dilution:« under a thick rule. And a heading, a title or a sentence has words: a line of numbers is a value, »60%« on the axis
 // of a chart between the values of its two curves
-pub fn after_line(b_: &[Vec<Blk>], n: usize, band: &[Blk], g: &Group, horizontals: &[Rule]) -> bool {
+pub fn after_line(b_: &[Vec<Blk>], n: usize, band: &[Blk], g: &Group, verticals: &[Rule], horizontals: &[Rule]) -> bool {
     let gb = &g.bands;
     let mut k = gb.len();
     while k > 0 && gut(&gb[k - 1]).is_empty() {
@@ -1376,6 +1668,22 @@ pub fn after_line(b_: &[Vec<Blk>], n: usize, band: &[Blk], g: &Group, horizontal
     }
     let (last, line) = (&gb[k - 1], &gb[k]);
     if !has_alpha(line) {
+        return false;
+    }
+    let through = |bd: &[Blk]| rules_in(bd, &g.gutters, verticals);
+    if through(last).iter().any(|x| through(line).contains(x) && through(band).contains(x)) {
+        return false;
+    }
+    // a row of names over a row of numbers is no table's last row but the head of the rows under the line, and the rule
+    // under it is the head's: »December 31, 2012 | US $ notional | Exchange rate | …« over »Debt Derivatives accounted
+    // for as cash flow hedges:« over »As assets | $ 1,600 | 1.0252 | …«
+    let beside_first = |bd: &[Blk]| -> Vec<String> {
+        let x = min_x(bd);
+        bd.iter().filter(|b| b.x() > x).flat_map(|b| b.r().boxes.iter().map(|x| x.r().text()).collect::<Vec<_>>()).collect()
+    };
+    let (names, numbers) = (beside_first(last), beside_first(band));
+    if names.len() >= 2 && names.iter().all(|t| t.chars().any(unicode::isalpha) && !t.chars().any(unicode::isdigit))
+        && numbers.len() >= 2 && numbers.iter().all(|t| !t.chars().any(unicode::isalpha)) && numbers.iter().any(|t| t.chars().any(unicode::isdigit)) {
         return false;
     }
     let step = distance(&gb[k - 2], last);
@@ -1517,6 +1825,57 @@ pub fn tables_apart(a: &[Vec<Blk>], line: &[Vec<Blk>], b: &[Vec<Blk>]) -> bool {
         && distance(&a[a.len() - 1], &line[0]) > spacing(a) && distance(&line[line.len() - 1], &b[0]) > spacing(b)
 }
 
+/// The part a of a table is read as it is with the part b also without it: each of its bands that stream writes as
+/// several rows, seen by the gutters of the table's other rows (passes), is seen so by the rows of a alone. A head of
+/// several levels, »Nominale waarde« over »Aangekocht | Verkocht« beside »Hedge-ineffectiviteit …«, over two rows, fell
+/// into layout columns when the table under it, with the same columns, was taken away. Nor is it read in layout columns
+/// on its own (in_columns), where stream writes its last column after the rest.
+fn stands_alone(a: &[Vec<Blk>], b: &[Vec<Blk>], verticals: &[Rule], horizontals: &[Rule]) -> bool {
+    if in_columns(a, verticals, horizontals, false).is_some() {
+        return false;
+    }
+    let theirs: Vec<Vec<G2>> = b.iter().map(|bd| gut(bd)).filter(|g| !g.is_empty()).collect();
+    (0..a.len()).filter(|&k| a[k].iter().all(|x| x.has_boxes() && x.r().frame.is_none())).all(|k| {
+        let own: Vec<Vec<G2>> = (0..a.len()).filter(|&j| j != k).map(|j| gut(&a[j])).filter(|g| !g.is_empty()).collect();
+        let all: Vec<Vec<G2>> = own.iter().chain(&theirs).cloned().collect();
+        let columns = columns_of(&a[k], true);
+        passes(&a[k], &columns, &all, horizontals).len() <= 1 || passes(&a[k], &columns, &own, horizontals).len() > 1
+    })
+}
+
+/// The band i, a line with no gutter between two rows, opens a table of its own (trimmed_groups): the rows under it
+/// begin with a head of their own - a row of texts and years, no amounts, over amounts in the same columns, where the
+/// rows over the line hold amounts too - and there is more air over the line than the rows over it have between them. It
+/// may stand nearer to them than to its head: »The provisions … consisted of the following:«, a sentence between two
+/// tables with air on both sides. »Uden gitter:« over »Budget | Forbrug | Budget | Forbrug«, under a
+/// table with the same heads, and »Anden tabel:« over »By | Indbyggere | Areal«, whose columns share gutters with those
+/// of »Navn | Budget | Forbrug« by chance. A heading between the rows of one table has rows under it, not a head.
+fn opens_table(bands: &[Vec<Blk>], i: usize) -> bool {
+    if i < 2 || !gut(&bands[i]).is_empty() || gut(&bands[i - 1]).is_empty() {
+        return false;
+    }
+    let Some(h) = (i + 1..bands.len()).find(|&k| !gut(&bands[k]).is_empty()) else { return false };
+    let year = |x: &Bx| x.r().words.iter().all(|w| crate::tables::year(&w.r().text));
+    // numbers, also in brackets, and the dash for none
+    let amounts = |bd: &[Blk]| -> Vec<Bx> { boxes_in(bd).into_iter().filter(|x| !text_box(&x.r()) && !year(x)).collect() };
+    let rows = |d: &[Vec<Blk>]| -> Vec<Vec<Blk>> { d.iter().filter(|bd| !gut(bd).is_empty()).cloned().collect() };
+    let (over, under) = (rows(&bands[..i]), rows(&bands[h + 1..]));
+    if over.len() < 2 || under.is_empty() || !amounts(&bands[h]).is_empty() || amounts(over.last().unwrap()).is_empty() {
+        return false;
+    }
+    // the head's cells that stand over an amount: two at least, and all of them but the first
+    let values: Vec<Bx> = under.iter().flat_map(|bd| amounts(bd)).collect();
+    let cells = columns_of(&bands[h], false);
+    let heading = cells.iter().filter(|c| values.iter().any(|v| overlaps(min_x(c), max_r(c), v.x(), v.rt()))).count();
+    let first = !values.iter().any(|v| overlaps(min_x(&cells[0]), max_r(&cells[0]), v.x(), v.rt()));
+    if heading < 2 || heading + (first as usize) < cells.len() {
+        return false;
+    }
+    let apart = py::median((0..i - 1).map(|k| distance(&bands[k], &bands[k + 1])));
+    let air = distance(&bands[i - 1], &bands[i]);
+    air > (1.0 + EDGE_NOISE) * apart
+}
+
 pub fn merged_gutters(d: &[Vec<Blk>]) -> Vec<G2> {
     let mut out = vec![];
     for bd in d {
@@ -1533,6 +1892,19 @@ pub fn rows_written(d: &[Vec<Blk>]) -> Vec<usize> {
 pub fn rows_apart(a: &[Vec<Blk>], b: &[Vec<Blk>]) -> bool {
     let (ra, rb) = (rows_written(a), rows_written(b));
     !ra.is_empty() && !rb.is_empty() && rb.iter().max() < ra.iter().min()
+}
+
+/// The vertical rule is the outer edge of a table with another table beside it: horizontal rules at its height end at it
+/// from the one side, none goes on or begins at it to the other, and there others stand apart from it, and so does the
+/// text: farther than a line is high (air: the text's distance from the rule on its left and on its right). The right
+/// edge of a table's head in the left column of the page, beside the rules of a table in the right one, is no grid
+/// between the two; the line between the two halves of a form, whose text begins right beside it, is.
+fn outer_edge((x, y0, y1): Rule, horizontals: &[Rule], tol: f64, air: (f64, f64), lh: f64) -> bool {
+    // the edges of a tick box, about as wide as a line is high, are no rules of a table
+    let level: Vec<&Rule> = horizontals.iter().filter(|r| y0 - tol <= r.0 && r.0 <= y1 + tol && r.2 - r.1 > HALFWAY * lh).collect();
+    let ends = |side: f64| level.iter().any(|r| (if side < 0.0 { r.2 } else { r.1 } - x).abs() <= tol);
+    let apart = |side: f64| level.iter().any(|r| if side < 0.0 { r.2 < x - tol } else { r.1 > x + tol });
+    !level.iter().any(|r| r.1 < x - tol && x + tol < r.2) && (ends(-1.0) && !ends(1.0) && apart(1.0) && air.1 > lh || ends(1.0) && !ends(-1.0) && apart(-1.0) && air.0 > lh)
 }
 
 /// The parts the bands are read in, one after the other - their columns, column by column - or None. For a part of a
@@ -1567,10 +1939,12 @@ pub fn rows_apart(a: &[Vec<Blk>], b: &[Vec<Blk>]) -> bool {
 /// their own and its two sides one after the other: the gap between the labels and the values of a ring chart's legend,
 /// »Deutschland | 20 %«, has the legend's rows across it, and the panels beside each other, each under its title, are
 /// read over the gutter between them.
-pub fn in_columns(bands: &[Vec<Blk>], verticals: &[Rule], part: bool) -> Option<Vec<Vec<Blk>>> {
+pub fn in_columns(bands: &[Vec<Blk>], verticals: &[Rule], horizontals: &[Rule], part: bool) -> Option<Vec<Vec<Blk>>> {
     let everything = flat(bands);
     // values stand in the rows of their lines
-    let k_ = on_their_lines(&columns_of(&everything, false), &everything);
+    // and a table's columns are one
+    let (beside, k_) = on_their_lines(&columns_of(&everything, false), &everything);
+    let back = inverted(&beside);
     let nr: HashMap<u64, usize> = bands.iter().enumerate().flat_map(|(i, bd)| bd.iter().map(move |b| (b.id(), i))).collect();
     let seen = |c: &[Vec<Blk>], d: &[Vec<Blk>], strict: bool| -> bool {
         if !(part || strict) {
@@ -1581,9 +1955,11 @@ pub fn in_columns(bands: &[Vec<Blk>], verticals: &[Rule], part: bool) -> Option<
         }
         let all = flat(d);
         let (lo, hi) = (py::min_of(all.iter().map(|b| b.bottom())), py::max_of(all.iter().map(|b| b.top())));
-        !c.windows(2).any(|w| verticals.iter().any(|&(x, y0, y1)| max_r(&w[0]) <= x && x <= min_x(&w[1]) && overlaps(y0, y1, lo, hi)))
+        let lh = py::min_of(boxes_in(&all).iter().map(|x| x.lh()));
+        !c.windows(2).any(|w| verticals.iter().any(|&(x, y0, y1)| max_r(&w[0]) <= x && x <= min_x(&w[1]) && overlaps(y0, y1, lo, hi)
+            && !outer_edge((x, y0, y1), horizontals, 0.1 * lh, (x - max_r(&w[0]), min_x(&w[1]) - x), lh)))
     };
-    if k_.len() > 1 && inverted(&k_) < inverted(bands) {
+    if k_.len() > 1 && back < inverted(bands) {
         return if seen(&k_, bands, false) { Some(k_) } else { None };
     }
     // on a tie - stream jumps back as often against the columns as against the bands, once at least - the columns stand
@@ -1593,7 +1969,7 @@ pub fn in_columns(bands: &[Vec<Blk>], verticals: &[Rule], part: bool) -> Option<
     // table between two paragraphs of the left column and its caption between »… quantizes only the residual:« and the
     // formula it introduces. Where stream never jumps back, it reads the bands in the columns' order, and a band keeps
     // its line whole: »3.6 | 按地區劃分的人口密度 (1)« over »Population density (1) by area«
-    if k_.len() > 1 && 0 < inverted(&k_) && inverted(&k_) == inverted(bands) && in_turn(&k_) && !row_by_row(&k_, true)
+    if k_.len() > 1 && 0 < back && back == inverted(bands) && in_turn(&k_) && !row_by_row(&k_, true)
         && seen(&k_, bands, true) {
         return Some(k_);
     }
@@ -1724,7 +2100,7 @@ pub fn paragraphs_of(bands: &[Vec<Blk>]) -> Vec<Vec<Vec<Blk>>> {
 /// one, stand across one of its gutters - the subtitle over the panels. A stretch whose columns go on in the band next
 /// to it belongs to the table above or below it, as a row does: the values of the stacked bars in a chart, which stream
 /// writes bar by bar, between the totals over them and the years under them.
-pub fn in_one_go(bands: &[Vec<Blk>], verticals: &[Rule]) -> Option<(usize, usize)> {
+pub fn in_one_go(bands: &[Vec<Blk>], verticals: &[Rule], horizontals: &[Rule]) -> Option<(usize, usize)> {
     let mut order: Vec<(usize, usize)> = bands.iter().enumerate().flat_map(|(n, bd)| band_written(bd).into_iter().map(move |s| (s, n))).collect();
     order.sort();
     let soi: Vec<usize> = order.iter().map(|o| o.0).collect();
@@ -1749,7 +2125,7 @@ pub fn in_one_go(bands: &[Vec<Blk>], verticals: &[Rule]) -> Option<(usize, usize
             }
             let a = soi.partition_point(|&s| (s as f64) < lo);
             let z = soi.partition_point(|&s| (s as f64) <= hi);
-            if !(z - a == n && back[z - 1] > back[a] && in_columns(&bands[i..j], verticals, true).is_some()) {
+            if !(z - a == n && back[z - 1] > back[a] && in_columns(&bands[i..j], verticals, horizontals, true).is_some()) {
                 continue;
             }
             let k_ = columns_of(&flat(&bands[i..j]), false);
@@ -1799,7 +2175,17 @@ pub fn side_by_side(bands: &[Vec<Blk>], verticals: &[Rule]) -> Option<(Vec<Blk>,
     let tol = 0.1 * if lhs.is_empty() { 0.0 } else { py::min_of(lhs) };
     // the pieces at the same x that touch each other, joined
     let rules = joined_rules(verticals, tol);
+    // a side whose values stand on the lines of the other side's text (on_their_lines) is no table of its own, but where
+    // each side begins with a column of text and has values after it, and stream writes it row by row, each is
+    let rows = if k_.len() > 3 { on_their_lines(&k_, &all).1 } else { vec![] };
+    let own = |side: &[Vec<Blk>]| {
+        value_column(&side[0]).is_none() && boxes_in(&side[0]).iter().any(|x| text_box(&x.r())) && side[1..].iter().any(|k| value_column(k).is_some())
+            && inverted(side) > 1
+    };
     for i in 2..k_.len().saturating_sub(1) {
+        if rows.iter().any(|r| one_of(&k_[i - 1][0], r) && one_of(&k_[i][0], r)) && !(own(&k_[..i]) && own(&k_[i..])) {
+            continue;
+        }
         let v = flat(&k_[..i]);
         let hh = flat(&k_[i..]);
         let (sv, sh) = (band_written(&v), band_written(&hh));
@@ -2624,17 +3010,17 @@ pub fn columns_region(blocks: &[Blk], b_: &[Vec<Blk>], k_: &[Vec<Blk>], k0: &[Ve
     let rowed = b_.len() == 1 && unvalued.len() < blocks.len() && passes(&unvalued, &columns_of(&unvalued, true), &[], &[]).len() > 1;
     let mut k_: &[Vec<Blk>] = k_;
     if b_.len() == 1 && r_.len() > 1 && (k_.len() == 1 || rowed) {
-        if let Some(rows) = with_values(blocks, &r_, rowed).filter(|r| !r.is_empty()) {
+        if let Some(rows) = with_values(blocks, &r_, rowed, k_.len() == 1 && k0.len() > 1).filter(|r| !r.is_empty()) {
             return vec![Part::Table(table_of_rows(rows, true))];
         }
     }
-    if rowed {
+    if rowed || k_.len() == 1 {
         k_ = k0;
     }
     // a block over several lines and beside it a right-aligned column - blocks on one line that end at the same x and
     // begin staggered - where each stands on one of the block's lines: the left- and the right-aligned part of a
     // footer, rows, one per visual line - the printout's »PolyBeam | License« over »Version 2.3.49.0« over
-    // »www.PolyStruc.com | Page 2 of 2«, where stream writes the left block to the end first. A table row with a cell
+    // »www.example.com | Page 2 of 2«, where stream writes the left block to the end first. A table row with a cell
     // over several lines has one value per column, and a layout column of references beside a paragraph is
     // left-aligned. What stream writes somewhere else stands on its own: the page's own footer »Vejnavn 1, 1234 By« in
     // between. The right-aligned part stands to the right of the left one: the labels of a ring chart, each over its
@@ -2776,6 +3162,41 @@ pub fn chart_rows(b_: &[Vec<Blk>], horizontals: &[Rule], by_y: &[Rule]) -> Index
     charts
 }
 
+/// The band is the row of a table's totals: nothing but amounts and their currency signs, each within one of the
+/// columns of the table over it (its bands and their gutters) and none in the first, with a rule right over it, under
+/// the table's last row, and a rule right under it - »$ 16,300 | $ 16,326 | $ 4,156 | …« between two rules, with no name
+/// beside it. Years between two rules are a head, »2014« and »2014/2013«. The table has two rows with gutters or more.
+fn total_row(bands: &[Vec<Blk>], gutters: &[G2], band: &[Blk], horizontals: &[Rule]) -> bool {
+    let years = |t: &str| t.split(['/', '-', '–']).all(crate::tables::year);
+    let sum = |b: &Blk| {
+        let r = b.r();
+        r.frame.is_none() && !r.boxes.is_empty() && !r.footer && !r.header && r.boxes.iter().all(|x| x.r().words.iter().all(|w| {
+            let t = &w.r().text;
+            crate::tables::currency(t) || t.chars().any(unicode::isdigit) && !t.chars().any(unicode::isalpha) && !years(t)
+        }))
+    };
+    if band.is_empty() || gutters.is_empty() || !band.iter().all(sum) || !band.iter().any(|b| b.r().boxes.iter().any(|x| x.r().words.iter().any(|w| w.r().text.chars().any(unicode::isdigit))))
+        || bands.iter().filter(|bd| !gut(bd).is_empty()).count() < 2 || min_x(band) < py::min_of(gutters.iter().map(|g| g.0)) {
+        return false;
+    }
+    // the gap between the currency signs of a column and its amounts is no gutter between columns: the total's sign
+    // stands in one text with its amount, »$ 13,436« under »$ | 1,170«
+    let sign = |g: &G2| {
+        let from = py::max_of(gutters.iter().filter(|o| o.1 <= g.0).map(|o| o.1).chain([f64::NEG_INFINITY]));
+        let mut column = bands.iter().flatten().filter(|b| b.x() >= from && b.rt() <= g.0).peekable();
+        column.peek().is_some() && column.all(|b| b.r().boxes.iter().all(|x| x.r().words.iter().all(|w| crate::tables::currency(&w.r().text))))
+    };
+    if crosses(band, &gutters.iter().filter(|g| !sign(g)).cloned().collect::<Vec<_>>()) {
+        return false;
+    }
+    let (x0, x1, lh) = (min_x(band), max_r(band), max_lh(band));
+    let (top, bottom) = (py::max_of(band.iter().map(|b| b.top())), py::min_of(band.iter().map(|b| b.bottom())));
+    let last = py::min_of(bands.last().unwrap().iter().map(|b| b.bottom()));
+    // a rule drawn in pieces, one under each column, is each of them
+    let ruled = |lo: f64, hi: f64| band.iter().all(|b| horizontals.iter().any(|&(y, a, c)| lo <= y && y <= hi && overlaps(a, c, b.x(), b.rt()))) && x0 < x1;
+    ruled(top - lh / 2.0, last + lh / 2.0) && last - top <= HALFWAY * lh && ruled(bottom - lh, bottom + lh / 10.0)
+}
+
 /// The bands B in groups of consecutive bands that share a gutter, each [its bands, their gutters, the last
 /// band's columns], with the bands of a chart (chart_rows) in a group of their own, and chart_of: the place of a
 /// chart's group -> its row of labels.
@@ -2857,12 +3278,18 @@ pub fn band_groups(b_: &[Vec<Blk>], charts: &IndexMap<usize, (usize, Vec<Blk>)>,
                 continue;
             }
             if !gg.is_empty() && !g.gutters.is_empty()
-                && (shares(&g.cols, &kb) && !after_line(b_, n, band, g, horizontals) || in_table(band, g, &gg, &kb)
+                && (shares(&g.cols, &kb) && !after_line(b_, n, band, g, verticals, horizontals) || in_table(band, g, &gg, &kb)
                     || head.as_ref().is_some_and(|h| heads_table(n, b_, g, h))) {
                 let last = &mut groups[gl - 1];
                 last.bands.push(band.clone());
                 last.gutters = merge(&last.gutters, &gg);
                 last.cols = kb;
+                continue;
+            }
+            if total_row(&g.bands, &g.gutters, band, horizontals) {
+                let last = &mut groups[gl - 1];
+                last.bands.push(band.clone());
+                last.gutters = if gg.is_empty() { g.gutters.clone() } else { merge(&g.gutters, &gg) };
                 continue;
             }
             if !gg.is_empty() && !g.gutters.is_empty() && between_rows(b_, n, band, g, verticals, horizontals) {
@@ -2908,7 +3335,19 @@ pub fn band_groups(b_: &[Vec<Blk>], charts: &IndexMap<usize, (usize, Vec<Blk>)>,
                 groups[gl - 1].bands.push(band.clone());
                 continue;
             }
-            let titled = title(&g.bands[0], &gg, &[band.clone()]);
+            // a line that ends before the table begins is no title row of it: »Første tabel:« at the page's margin over a
+            // table set in its middle. The table is this band and the bands under it that go on sharing a gutter
+            let titled = title(&g.bands[0], &gg, &[band.clone()]) && {
+                let (mut x0, mut x1, mut last) = (min_x(band), max_r(band), kb.clone());
+                for bd in b_[n + 1..].iter().take_while(|bd| !gut(bd).is_empty()) {
+                    let cols = columns_of(bd, false);
+                    if !shares(&last, &cols) {
+                        break;
+                    }
+                    (x0, x1, last) = (py::min(x0, min_x(bd)), py::max(x1, max_r(bd)), cols);
+                }
+                overlaps(min_x(&g.bands[0]), max_r(&g.bands[0]), x0, x1)
+            };
             if !gg.is_empty() && g.gutters.is_empty() && g.bands.len() == 1 && (titled || !head_rules(band, &g.bands[0], blocks, horizontals).is_empty()) {
                 let last = &mut groups[gl - 1];
                 last.bands.push(band.clone());
@@ -2949,7 +3388,8 @@ pub fn trimmed_groups(groups: Vec<Group>, chart_of: &HashMap<usize, Vec<Blk>>, b
             let last_one = bands.iter().rev().find(|bd| !gut(bd).is_empty()).unwrap_or(&bands[0]).clone();
             while bands.len() > 1 && gut(bands.last().unwrap()).is_empty()
                 && rules_in(bands.last().unwrap(), &gg, verticals).is_disjoint(&rules_in(&last_one, &gg, verticals))
-                && !in_drawn(bands.last().unwrap(), &bands[..bands.len() - 1], blocks, horizontals) {
+                && !in_drawn(bands.last().unwrap(), &bands[..bands.len() - 1], blocks, horizontals)
+                && !total_row(&bands[..bands.len() - 1], &gg, bands.last().unwrap(), horizontals) {
                 tail.insert(0, bands.pop().unwrap());
             }
             // but the paragraphs of a list's last item go on in it: the bands under the list's last row - its marker
@@ -3054,7 +3494,10 @@ pub fn trimmed_groups(groups: Vec<Group>, chart_of: &HashMap<usize, Vec<Blk>>, b
             // a title row over the table stands at the table's row spacing - if the table has only one row, at most
             // WIDE line heights above it (»Sagsnr.: 1234567890« over »Ejendommen: … | Dato: …«)
             else if bands.len() > 1 && gut(&bands[0]).is_empty() {
-                let dists: Vec<f64> = (1..bands.len() - 1).map(|i| distance(&bands[i], &bands[i + 1])).collect();
+                // the air around the rule over a total alone, one value in the last row, is none of the row spacing:
+                // »follows (in thousands):«, the end of the sentence over the years, stood as their first row
+                let total = |i: usize| gut(&bands[i]).is_empty() && total_row(&bands[..i], &gg, &bands[i], horizontals);
+                let dists: Vec<f64> = (1..bands.len() - 1).filter(|&i| !total(i + 1)).map(|i| distance(&bands[i], &bands[i + 1])).collect();
                 let boundary = if dists.is_empty() { WIDE * max_lh(&bands[0]) } else { py::max_of(dists) };
                 // a group head over a run of the table's columns is the table's (group_head), at whatever distance -
                 // over rows: over one band and nothing else it is no table's, and one band is none. A head that joined
@@ -3090,13 +3533,17 @@ pub fn trimmed_groups(groups: Vec<Group>, chart_of: &HashMap<usize, Vec<Blk>>, b
         // no title over the table (»Réduction/Restauration«) the places of the bands with gutters
         let gutters_at: Vec<usize> = (0..bands.len()).filter(|&k| !gut(&bands[k]).is_empty()).collect();
         let with_gutters: Vec<Vec<Blk>> = gutters_at.iter().map(|&k| bands[k].clone()).collect();
-        // (the titles over a part, the part)
-        let mut pieces: Vec<(Vec<Vec<Blk>>, Vec<Vec<Blk>>)> = vec![(vec![], vec![])];
+        // (the titles over a part, the part, whether the titles open a table of their own)
+        let mut pieces: Vec<(Vec<Vec<Blk>>, Vec<Vec<Blk>>, bool)> = vec![(vec![], vec![], false)];
         for (i, bd) in bands.iter().enumerate() {
-            if !with_gutters.is_empty() && gutters_at[0] < i && i < gutters_at[gutters_at.len() - 1] && gut(bd).is_empty()
+            if opens_table(&bands, i) {
+                pieces.push((vec![bd.clone()], vec![], true));
+            } else if pieces.last().unwrap().2 && pieces.last().unwrap().1.is_empty() && gut(bd).is_empty() {
+                pieces.last_mut().unwrap().0.push(bd.clone());
+            } else if !with_gutters.is_empty() && gutters_at[0] < i && i < gutters_at[gutters_at.len() - 1] && gut(bd).is_empty()
                 && crosses(bd, &gg) && centred(bd, &with_gutters) {
                 if !pieces.last().unwrap().1.is_empty() {
-                    pieces.push((vec![], vec![]));
+                    pieces.push((vec![], vec![], false));
                 }
                 pieces.last_mut().unwrap().0.push(bd.clone());
             } else {
@@ -3104,9 +3551,10 @@ pub fn trimmed_groups(groups: Vec<Group>, chart_of: &HashMap<usize, Vec<Blk>>, b
             }
         }
         let mut middle: Vec<Vec<Vec<Blk>>> = vec![vec![]];
-        for (k, (titles, d)) in pieces.into_iter().enumerate() {
+        for (k, (titles, d, opens)) in pieces.into_iter().enumerate() {
             let m = middle.last().unwrap();
-            if k > 0 && count_rows(m) > 1 && count_rows(&d) > 1 && (rows_apart(m, &d) || tables_apart(m, &titles, &d)) {
+            let opens = opens && stands_alone(m, &d, verticals, horizontals) && stands_alone(&d, m, verticals, horizontals);
+            if k > 0 && count_rows(m) > 1 && count_rows(&d) > 1 && (opens || rows_apart(m, &d) || tables_apart(m, &titles, &d)) {
                 for t in titles {
                     middle.push(vec![t]);
                 }
@@ -3133,7 +3581,7 @@ pub fn trimmed_groups(groups: Vec<Group>, chart_of: &HashMap<usize, Vec<Blk>>, b
 /// chart_of by their new places, and layout: the place of a joined group -> its columns, read one after the
 /// other.
 #[allow(clippy::type_complexity)]
-pub fn layout_runs(groups: Vec<Group>, chart_of: &HashMap<usize, Vec<Blk>>, verticals: &[Rule])
+pub fn layout_runs(groups: Vec<Group>, chart_of: &HashMap<usize, Vec<Blk>>, verticals: &[Rule], horizontals: &[Rule])
                    -> (Vec<Group>, HashMap<usize, Vec<Blk>>, HashMap<usize, Vec<Vec<Blk>>>) {
     // layout columns go on through a band that stands in one of them: a display formula or a heading in one layout
     // column, at a height where the other one has a gap between its paragraphs, is a band of its own, and it ended the
@@ -3188,7 +3636,7 @@ pub fn layout_runs(groups: Vec<Group>, chart_of: &HashMap<usize, Vec<Blk>>, vert
                     continue;
                 }
                 let d: Vec<Vec<Blk>> = groups[i..l + 1].iter().flat_map(|x| x.bands.iter().cloned()).collect();
-                if let Some(k_) = in_columns(&d, verticals, true) {
+                if let Some(k_) = in_columns(&d, verticals, horizontals, true) {
                     if in_turn(&k_) && !row_by_row(&k_, false) {
                         found = Some((l, d, k_));
                         break;
@@ -3307,18 +3755,18 @@ pub fn read_groups(groups: &[Group], chart_of: &HashMap<usize, Vec<Blk>>, layout
             // and under them again two others (then d and e). The captions under d and e reach across a's, b's and c's
             // columns, so the columns can only be seen part by part. Each part is a region again, and consecutive parts
             // that are not read column by column stand together
-            if let Some(k_) = in_columns(&bands, verticals, false) {
+            if let Some(k_) = in_columns(&bands, verticals, horizontals, false) {
                 out.extend(regions_each(&headed(k_, &bands), verticals, horizontals));
                 continue;
             }
             let parts = paragraphs_of(&bands);
-            if parts.len() > 1 && parts.iter().any(|d| d.len() > 1 && in_columns(d, verticals, true).is_some()) {
+            if parts.len() > 1 && parts.iter().any(|d| d.len() > 1 && in_columns(d, verticals, horizontals, true).is_some()) {
                 let mut combined: Vec<Vec<Blk>> = vec![];
                 let mut all: Vec<Option<&Vec<Vec<Blk>>>> = parts.iter().map(Some).collect();
                 all.push(None);
                 for d in all {
                     if let Some(d) = d {
-                        if !(d.len() > 1 && in_columns(d, verticals, true).is_some()) {
+                        if !(d.len() > 1 && in_columns(d, verticals, horizontals, true).is_some()) {
                             combined.extend(d.iter().cloned());
                             continue;
                         }
@@ -3337,7 +3785,7 @@ pub fn read_groups(groups: &[Group], chart_of: &HashMap<usize, Vec<Blk>>, layout
             // of its own, also where stream writes the bands around it both before and after it (in_one_go): it is read
             // column by column, each column a region, as a group read column by column is. The bands above it and the
             // bands below it are each a region again
-            if let Some((i, j)) = in_one_go(&bands, verticals) {
+            if let Some((i, j)) = in_one_go(&bands, verticals, horizontals) {
                 out.extend(bands_region(&bands[..i], verticals, horizontals));
                 out.extend(regions_each(&columns_of(&flat(&bands[i..j]), false), verticals, horizontals));
                 out.extend(bands_region(&bands[j..], verticals, horizontals));
@@ -3551,8 +3999,12 @@ pub fn regions_of(blocks: &[Blk], verticals: &[Rule], horizontals: &[Rule], band
     // a column of values that stream writes apart from the lines they stand on is no layout column: each value is read
     // with its line (on_their_lines)
     let k0 = k_.clone();
+    // how many blocks stream writes out of place against the layout columns, before a table's columns are joined
+    let mut misplaced = 0;
     if k_.len() > 1 {
-        k_ = on_their_lines(&k_, blocks);
+        let (beside, joined) = on_their_lines(&k_, blocks);
+        misplaced = out_of_place(&beside);
+        k_ = if drawn_row(&beside, horizontals) { beside } else { joined };
     }
     // bands that each have at least two blocks whose first lines stand on the same baseline are rows, whatever stream
     // does: the layer table in a borehole profile, where stream writes all the numbers before the descriptions. Two
@@ -3564,7 +4016,7 @@ pub fn regions_of(blocks: &[Blk], verticals: &[Rule], horizontals: &[Rule], band
     // under a table in the left one, which without it leaves the table's own columns
     let horizontal;
     if b_.len() > 1 && k_.len() > 1 {
-        horizontal = bands || rows_on_baseline(&b_) || joined_by(&b_[0], blocks) || joined_by(&b_[b_.len() - 1], blocks) || out_of_place(&b_) <= out_of_place(&k_);
+        horizontal = bands || rows_on_baseline(&b_) || joined_by(&b_[0], blocks) || joined_by(&b_[b_.len() - 1], blocks) || out_of_place(&b_) <= misplaced;
     } else if b_.len() > 1 {
         horizontal = true;
     } else if k_.len() > 1 || columns_of(blocks, false).len() > 1 {
@@ -3593,7 +4045,7 @@ pub fn regions_of(blocks: &[Blk], verticals: &[Rule], horizontals: &[Rule], band
     let charts = chart_rows(&b_, horizontals, &by_y);
     let (groups, chart_of) = band_groups(&b_, &charts, blocks, verticals, horizontals, &by_y);
     let (groups, chart_of) = trimmed_groups(groups, &chart_of, blocks, verticals, horizontals);
-    let (groups, chart_of, layout) = layout_runs(groups, &chart_of, verticals);
+    let (groups, chart_of, layout) = layout_runs(groups, &chart_of, verticals, horizontals);
     let out = read_groups(&groups, &chart_of, &layout, blocks, verticals, horizontals, &by_y);
     for x in &out {
         if let Part::Table(t) = x {

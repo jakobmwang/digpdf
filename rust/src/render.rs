@@ -10,6 +10,31 @@ use crate::maps::{HashMap, HashSet};
 
 /// Of 255 in each colour channel: the background's colour differs only by rounding, e.g. CMYK converted.
 pub const COLOUR_TOL: i32 = 2;
+/// The smallest difference between two colours an eye sees, as their distance in CIELAB (Mahy, Van Eycken and Oosterlinck
+/// 1994): text nearer than this to the colour it stands on cannot be read on the page.
+pub const JUST_NOTICEABLE: f64 = 2.3;
+
+/// An eye does not tell the two colours (red, green, blue) apart: #fafafa on white.
+pub fn indistinct(a: [i64; 3], b: [i64; 3]) -> bool {
+    if a == b {
+        return true;
+    }
+    // sRGB to CIELAB on its own white
+    let lab = |c: [i64; 3]| {
+        let v = c.map(|v| {
+            let v = v as f64 / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { py::pow((v + 0.055) / 1.055, 2.4) }
+        });
+        let f = |t: f64| if t > 216.0 / 24389.0 { t.cbrt() } else { (24389.0 / 27.0 * t + 16.0) / 116.0 };
+        let x = f((0.4124564 * v[0] + 0.3575761 * v[1] + 0.1804375 * v[2]) / 0.95047);
+        let y = f(0.2126729 * v[0] + 0.7151522 * v[1] + 0.0721750 * v[2]);
+        let z = f((0.0193339 * v[0] + 0.1191920 * v[1] + 0.9503041 * v[2]) / 1.08883);
+        (116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z))
+    };
+    let (p, q) = (lab(a), lab(b));
+    ((p.0 - q.0) * (p.0 - q.0) + (p.1 - q.1) * (p.1 - q.1) + (p.2 - q.2) * (p.2 - q.2)).sqrt() < JUST_NOTICEABLE
+}
+
 /// A glyph is tried in GRID x GRID points over its box, and it shows when it changes the page in at least one
 /// GRID x GRID-th of its box.
 pub const GRID: i64 = 5;
@@ -102,7 +127,9 @@ pub fn page_window(page: &Page, box_: Box4, zoom: f64, margin: i64) -> (Bitmap, 
 
 /// None if the glyph in box (pixels) shows - the page drawn with it (shown) and without it differ in a part of it
 /// large enough to hold one of its GRID x GRID points, in its box and the pixel around it (glyphs_shown) - else
-/// whether what lies under it is its colour.
+/// whether what lies under it is its colour. A glyph in a colour an eye does not tell from what lies under it
+/// (indistinct) does not show, where the page with it is not told from the page without it either: white letters
+/// painted over with a gradient, as pdfium names them, show the gradient.
 pub fn glyph_shows(shown: &[u8], without: &[u8], st: usize, w: i64, h: i64, box_: (i64, i64, i64, i64), colour: Option<crate::paint::Colour4>) -> Option<bool> {
     let (i0, j0, i1, j1) = box_;
     // the box and the pixel around it, held to the window: a glyph beyond the window's edge has none of it, and a stop
@@ -131,24 +158,31 @@ pub fn glyph_shows(shown: &[u8], without: &[u8], st: usize, w: i64, h: i64, box_
         rows += row as i64;
     }
     let cols = cols.iter().filter(|&&c| c).count() as i64;
-    if changed * GRID * GRID >= (i1 - i0) * (j1 - j0) && rows * GRID >= j1 - j0 && cols * GRID >= i1 - i0 {
+    let differs = changed * GRID * GRID >= (i1 - i0) * (j1 - j0) && rows * GRID >= j1 - j0 && cols * GRID >= i1 - i0;
+    // BGRx: blue, green, red
+    let rgb = |p: &[u8]| [p[2] as i64, p[1] as i64, p[0] as i64];
+    let faint = || (b0..b1).all(|j| {
+        let (lo, hi) = (j * st as i64 + 4 * a0, j * st as i64 + 4 * a1);
+        py::slice(shown, lo, hi).chunks_exact(4).zip(py::slice(without, lo, hi).chunks_exact(4)).all(|(p, q)| indistinct(rgb(p), rgb(q)))
+    });
+    if differs && !faint() {
         return None;
     }
-    let Some(colour) = colour else { return Some(false) };
-    // BGRx: blue, green, red
-    let near = |v: u8, c: u32| (v as i64 - c as i64).abs() <= COLOUR_TOL as i64;
+    let Some(colour) = colour else { return if differs { None } else { Some(false) } };
+    let own = [colour.0 as i64, colour.1 as i64, colour.2 as i64];
     let (mut any, mut all) = (false, true);
     'under: for j in 0.max(j0)..h.min(j1) {
         for i in 0.max(i0)..w.min(i1) {
             let k = j as usize * st + 4 * i as usize;
             any = true;
-            if !(near(without[k + 2], colour.0) && near(without[k + 1], colour.1) && near(without[k], colour.2)) {
+            if !indistinct(rgb(&without[k..k + 4]), own) {
                 all = false;
                 break 'under;
             }
         }
     }
-    Some(any && all)
+    // thin black letters change the page as little as pale ones do, and are read when looked at closer
+    if differs && !(any && all) { None } else { Some(any && all) }
 }
 
 /// A glyph glyphs_shown is asked about: its index, its text object's index, its box, its colour, the drawings that
@@ -173,8 +207,8 @@ pub struct Judged {
 /// or clip only where it clips), and the glyph shows where the two differ by more than COLOUR_TOL in a channel - in its
 /// box and the pixel around it, where hinting puts the ink of a thin glyph: a dash 0.4 pt high is drawn on the pixel
 /// row above its box - in a part large enough to hold one of the GRID x GRID points it is tried in: over at least a
-/// GRID-th of its box each way, and in at least a GRID x GRID-th of its pixels - however faint: white text on a pale
-/// photo can be read. The tips of letters over the edge of a photo that covers their words do not show them, nor the
+/// GRID-th of its box each way, and in at least a GRID x GRID-th of its pixels - however faint, as long as an eye sees
+/// it (indistinct): white text on a pale photo can be read, #fafafa on white cannot. The tips of letters over the edge of a photo that covers their words do not show them, nor the
 /// foot of a »2« under a clipping path, nor the faint edge pixels of a clipped parenthesis.
 ///
 /// A glyph the page draws in fewer than GRID pixels each way cannot be seen in its parts - at the edge of a card over

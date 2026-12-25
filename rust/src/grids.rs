@@ -405,6 +405,27 @@ pub fn grid_cells(t: &Tb, horizontals: &[Rule], verticals: &[Rule], grid: bool, 
         let lines_of = |c: &S| told[c].iter().map(|x| x.line_id()).collect::<HashSet<_>>().len();
         let text = |x: &Bx| x.r().words.iter().map(|w| w.r().text.clone()).collect::<Vec<_>>().join(" ");
         let names = |c: &S| told[c].iter().all(|x| !crate::heads::number(&text(x)) && !crate::tables::currency(&text(x)));
+        // rows of a name and its value side by side, two or more, the values under each other, their right edges within a
+        // line's height, and no name reaching under them, no rule at the column's left edge, and its first text is the values' head,
+        // »2001«: rules that go down between the columns of values only, »Revenues   $6,494,795 | $6,251,844«, draw no column of
+        // names. Where the first text heads the names, »Expenses/Losses« over »Purchases   1,10,000«, the column drawn is
+        // theirs, with amounts beside them in it
+        let mut pairs: Vec<(K4, K4)> = vec![];
+        for (_, c) in alone.iter().filter(|_| !vx.iter().any(|v| v.0 == i)) {
+            for b in told[c].iter().filter(|b| crate::heads::number(&text(b))) {
+                let before = told[c].iter().filter(|a| a.line_id() == b.line_id() && span[&a.id()].2 <= span[&b.id()].0 && !crate::tables::currency(&text(a)));
+                if let Some(a) = py::max_by_key(before, |a| span[&a.id()].2).filter(|a| text(a).chars().any(crate::unicode::isalpha)) {
+                    pairs.push((span[&a.id()], span[&b.id()]));
+                }
+            }
+        }
+        let head = py::max_by_key(alone.iter().flat_map(|(_, c)| told[c].iter()), |x| span[&x.id()].3).map(|x| span[&x.id()]);
+        if let Some(head) = head.filter(|_| pairs.len() > 1) {
+            let (lo, hi) = (py::max_of(pairs.iter().map(|p| p.1.0)), py::min_of(pairs.iter().map(|p| p.1.2)));
+            if py::max_of(pairs.iter().map(|p| p.1.2)) - hi <= lh && lo < hi && pairs.iter().all(|p| p.0.2 < lo && p.0.2 <= head.0) && head.0 < hi {
+                return;
+            }
+        }
         let Some(k) = alone.iter().enumerate().position(|(n, (_, c))| {
             let side = stand_side_by_side(&told[c], &span, &anything);
             !side.is_empty() && (n == 0 || side.len() == lines_of(c) && names(c))
@@ -653,6 +674,139 @@ fn field_column(f: &K4, x_: &[f64], (y0, y1): (f64, f64)) -> Option<usize> {
     (nc > 0 && x_[0] < cx && cx < x_[nc] && y0 < cy && cy < y1).then(|| (0..nc).filter(|&k| x_[k] <= cx).max().unwrap().min(nc - 1))
 }
 
+/// The row of a section in a table is no taller than this many lines of its text: a line or two, and the air over them.
+const SECTION: f64 = 4.0;
+
+/// The grids a table's horizontal rules draw alone, each rule cut where a column ends: a piece under every cell, and
+/// the pieces of rule after rule cut at the same places - »Standort | Volkswagen Werk Kariega | …« over »Kategorie |
+/// Produktion | …«. Each cut is an edge between two columns, as a vertical rule is: it stands in the middle of the cut,
+/// from the highest rule cut there to the lowest, and the pieces on both sides reach to it. A cut is narrower than a
+/// line of text is high (h). At least two cuts, the same ones in three rules or more with text between them - a double
+/// rule is one, and the double rules under a head and under a total are two: the lines under a head and over a total are
+/// cut so too, but over the amounts alone (grid_tables asks that no text stands beside the grid). A rule
+/// between them that begins after the first column stands beside a cell over several rows. But where more of the lines
+/// between them are drawn under some of the columns and not under one right of them - under the label of a section, or
+/// under the amounts over each sum - than go under all the columns, the rules draw no cells: two tables, one under the
+/// other, with the rules of their heads and totals cut at the same columns. One that goes across a cut
+/// is a section's where its text stands over it, right under the row before, and the table's head does not come again
+/// under it, »ESRS E5 – Ressourcennutzung | Ressourcennutzung«; any other ends the grid: it is the next table's, over
+/// it or under its head, »KARL LIND« over the two columns of the second table of the page. The rules over the highest
+/// rule cut everywhere are the head's where they are cut after the first column, »ANNA BERG« over the rule across
+/// its two; one that goes across the first cut stands over the table. The line of text right over the highest rule is
+/// the head's too where each block of it stands between two cuts or over one piece of the rule, and one of them right
+/// of the first cut: a title begins in the first column. The edges go up through it, but one that a rule goes across
+/// ends at that rule. The grids: the horizontal rules, the edges.
+fn cut_rules(blocks: &[Blk], horizontals: &[Rule], h: f64) -> Vec<(Vec<Rule>, Vec<Rule>)> {
+    let tol = h / 10.0;
+    // the lines of rules from the top, each with its pieces from the left, and the cuts between them
+    let mut lines: Vec<(f64, Vec<(f64, f64)>)> = vec![];
+    for &(y, a, b) in &py::sorted_by_key(horizontals.iter().copied().filter(|r| r.0 == r.0), |r| (-r.0, r.1)) {
+        match lines.last_mut().filter(|l| (l.0 - y).abs() <= tol) {
+            Some(l) => l.1.push((a, b)),
+            None => lines.push((y, vec![(a, b)])),
+        }
+    }
+    for l in lines.iter_mut() {
+        let mut out: Vec<(f64, f64)> = vec![];
+        for (a, b) in py::sorted_by_key(l.1.iter().copied(), |p| *p) {
+            match out.last_mut().filter(|o| a <= o.1 + tol) {
+                Some(o) => o.1 = py::max(o.1, b),
+                None => out.push((a, b)),
+            }
+        }
+        l.1 = out;
+    }
+    let cuts = |ps: &[(f64, f64)]| -> Option<Vec<f64>> {
+        ps.windows(2).all(|w| w[1].0 - w[0].1 < h).then(|| ps.windows(2).map(|w| (w[0].1 + w[1].0) / 2.0).collect())
+    };
+    let same = |a: f64, b: f64| (a - b).abs() <= h / 2.0;
+    let mut out = vec![];
+    let (mut i, mut free) = (0, 0);
+    while i < lines.len() {
+        let Some(at) = cuts(&lines[i].1).filter(|c| c.len() >= 2) else { i += 1; continue };
+        let (left, right) = (lines[i].1[0].0, lines[i].1[lines[i].1.len() - 1].1);
+        let whole = |ps: &[(f64, f64)]| cuts(ps).is_some_and(|c| c.len() == at.len() && c.iter().zip(&at).all(|(a, b)| same(*a, *b)))
+            && same(ps[0].0, left) && same(ps[ps.len() - 1].1, right);
+        // a rule within the grid's sides, cut nowhere else
+        let part = |ps: &[(f64, f64)]| ps[0].0 >= left - h && ps[ps.len() - 1].1 <= right + h
+            && ps.windows(2).all(|w| at.iter().any(|&c| w[0].1 <= c + h / 2.0 && c - h / 2.0 <= w[1].0));
+        let across = |ps: &[(f64, f64)]| ps.iter().any(|p| at.iter().any(|&c| p.0 + h / 2.0 < c && c < p.1 - h / 2.0));
+        // the text between two lines of rules
+        let between = |lo: f64, hi: f64| -> Vec<Bx> {
+            blocks.iter().flat_map(|b| b.r().boxes.clone()).filter(|x| {
+                let k = glyph_box(x);
+                let (cx, cy) = ((k.0 + k.2) / 2.0, (k.1 + k.3) / 2.0);
+                left < cx && cx < right && lo < cy && cy < hi
+            }).collect()
+        };
+        // a section's row in the table: text over the rule, right under the row before it, and not the head again under it
+        let said = |lo: f64, hi: f64| between(lo, hi).iter().flat_map(|x| x.r().text().chars().filter(|c| crate::unicode::isalnum(*c)).collect::<Vec<_>>()).collect::<String>();
+        let head = said(lines[i].0, if i > 0 { lines[i - 1].0 } else { f64::INFINITY });
+        let section = |j: usize| {
+            let over = between(lines[j].0, lines[j - 1].0);
+            let again = !head.is_empty() && j + 1 < lines.len() && said(lines[j + 1].0, lines[j].0) == head;
+            !over.is_empty() && !again && lines[j - 1].0 - lines[j].0 <= SECTION * py::median(over.iter().map(|x| x.lh()))
+        };
+        // a line with a column without a rule beside a column with one, on its right
+        let holed = |ps: &[(f64, f64)]| cuts(ps).is_none() || !same(ps[ps.len() - 1].1, right);
+        let mut last = i;
+        let mut full = 1;
+        let mut holes = 0;
+        for j in i + 1..lines.len() {
+            if whole(&lines[j].1) {
+                // the two lines of a double rule are one rule
+                full += !between(lines[j].0, lines[last].0).is_empty() as usize;
+                holes += lines[last + 1..j].iter().filter(|l| holed(&l.1)).count();
+                last = j;
+            } else if !part(&lines[j].1) || across(&lines[j].1) && !section(j) {
+                break;
+            }
+        }
+        if full >= 3 && holes <= full {
+            let to = |v: f64| at.iter().copied().find(|&c| same(c, v)).unwrap_or(v);
+            let mut first = i;
+            let named = |ps: &[(f64, f64)]| part(ps) && !ps.iter().any(|p| p.0 + h / 2.0 < at[0] && at[0] < p.1 - h / 2.0);
+            while first > free && named(&lines[first - 1].1) {
+                first -= 1;
+            }
+            let hh: Vec<Rule> = lines[first..=last].iter().flat_map(|(y, ps)| ps.iter().map(|&(a, b)| (*y, to(a), to(b))).collect::<Vec<_>>()).collect();
+            let top = lines[first].0;
+            // the head's line over the highest rule, and how high it reaches
+            let line: Vec<&Blk> = blocks.iter().filter(|b| b.has_boxes() && b.rt() > left && b.x() < right && b.bottom() > top - h / 2.0 && b.bottom() < top + py::max_of(b.r().boxes.iter().map(|x| x.lh()))).collect();
+            let mut spans: Vec<(f64, f64)> = hh.iter().filter(|r| r.0 == top).map(|r| (r.1, r.2)).collect();
+            let edges: Vec<f64> = [left].into_iter().chain(at.iter().copied()).chain([right]).collect();
+            spans.extend(edges.windows(2).map(|w| (w[0], w[1])));
+            let head = line.iter().all(|b| spans.iter().any(|s| s.0 - tol <= b.x() && b.rt() <= s.1 + tol)) && line.iter().any(|b| b.x() > at[0]);
+            let up = if head { py::max_of(line.iter().map(|b| b.top())) } else { top };
+            let mut vv: Vec<Rule> = vec![];
+            for &c in &at {
+                // from the lowest rule up to the first one over the highest cut everywhere that goes across it
+                let to = hh.iter().filter(|r| r.0 > lines[i].0 && r.1 + tol < c && c < r.2 - tol).map(|r| r.0).fold(up, f64::min);
+                // but not where the text of a row runs across the cut: it stands over the columns on both sides
+                let mut end = to;
+                let mut foot = py::min(to, top);
+                for k in (first + 1..=last).filter(|&k| lines[k - 1].0 <= to) {
+                    let (lo, hi) = (lines[k].0, lines[k - 1].0);
+                    if between(lo, hi).iter().map(glyph_box).any(|g| g.0 + tol < c && c < g.2 - tol) {
+                        if end > hi {
+                            vv.push((c, hi, end));
+                        }
+                        end = lo;
+                    }
+                    foot = lo;
+                }
+                if end > foot {
+                    vv.push((c, foot, end));
+                }
+            }
+            out.push((hh, vv));
+            free = last + 1;
+        }
+        i = last + 1;
+    }
+    out
+}
+
 /// A table drawn as a grid is found from its rules, not from the distances (where borders are drawn, they weigh more
 /// than the distances). Rules that cross or touch each other are one grid, and a grid with a vertical rule inside it
 /// holds the blocks that stand inside its outer rules. They are read on their own (regions_of) as one table whose cells
@@ -665,8 +819,11 @@ fn field_column(f: &K4, x_: &[f64], (y0, y1): (f64, f64)) -> Option<usize> {
 /// the page's images counts as one with text (held_columns; fields, pictures: their boxes). A grid with a figure in it,
 /// or with a block that stands both inside and outside it, holds none. Two rules touch when the end of one reaches the
 /// other's ink, within its own thickness: the rules between the rows end at the inner edge of a thick frame, 0.6 pt
-/// from its middle. The tables, each with the ids of the boxes it holds.
-pub fn grid_tables(blocks: &[Blk], horizontals: &[Rule], verticals: &[Rule], h: f64, thickness: &IndexMap<(bool, RuleKey), f64>, fills: &[FillBox], fields: &[K4], pictures: &[K4]) -> Vec<(Tb, HashSet<u64>)> {
+/// from its middle. Nor does one whose horizontal rules all run out to the page's edge (edges) on one side: they divide
+/// the page into its fields, »TO OUR SHAREHOLDERS« over two columns of text, a portrait and three pictures with their
+/// captions - unless most of its texts are values: the right half of a table that is printed over two pages. A table whose rules are cut at its columns (cut_rules, among the horizontal rules shown on the
+/// page) is a grid too. The tables, each with the ids of the boxes it holds, and whether its rules are cut so.
+pub fn grid_tables(blocks: &[Blk], horizontals: &[Rule], verticals: &[Rule], h: f64, thickness: &IndexMap<(bool, RuleKey), f64>, fills: &[FillBox], shown: &[Rule], fields: &[K4], pictures: &[K4], edges: K4) -> Vec<(Tb, HashSet<u64>, bool)> {
     let tol = h / 10.0;
     let rules: Vec<(bool, Rule)> = horizontals.iter().map(|r| (true, *r)).chain(verticals.iter().map(|r| (false, *r))).collect();
     let mut parent: Vec<usize> = (0..rules.len()).collect();
@@ -722,13 +879,35 @@ pub fn grid_tables(blocks: &[Blk], horizontals: &[Rule], verticals: &[Rule], h: 
         (r - l) * (t - b)
     };
     let mut taken: HashSet<u64> = HashSet::default();
-    let mut out: Vec<(Tb, HashSet<u64>)> = vec![];
-    // a grid in a grid: the outer one
-    let gs = py::sorted_by_key(grids.values().filter(|g| g.0.len() > 1).cloned(), |g| -area(&g.0));
-    for (hh, vv) in gs {
+    let mut out: Vec<(Tb, HashSet<u64>, bool)> = vec![];
+    // a grid in a grid: the outer one. A grid of cut rules (cut_rules) is one where no text stands beside it
+    let cut: Vec<(Vec<Rule>, Vec<Rule>, bool)> = cut_rules(blocks, shown, h).into_iter().filter(|(hh, _)| {
+        let (left, bottom, right, top) = extent(hh);
+        !blocks.iter().any(|b| b.r().boxes.iter().any(|x| {
+            let (cx, cy) = centre(x);
+            bottom < cy && cy < top && (cx < left - tol || cx > right + tol)
+        }))
+    }).map(|(hh, vv)| (hh, vv, true)).collect();
+    let gs = py::sorted_by_key(grids.values().filter(|g| g.0.len() > 1).cloned().map(|g| (g.0, g.1, false)).chain(cut), |g| -area(&g.0));
+    for (hh, vv, cut) in gs {
         let (left, bottom, right, top) = extent(&hh);
         if !vv.iter().any(|r| left + tol < r.0 && r.0 < right - tol) {
             continue;
+        }
+        let off = hh.iter().all(|r| r.1 <= edges.0) || hh.iter().all(|r| r.2 >= edges.2);
+        if off {
+            // values are texts without a letter
+            let (mut values, mut texts) = (0, 0);
+            for x in blocks.iter().flat_map(|b| b.r().boxes.clone()) {
+                let (cx, cy) = centre(&x);
+                if left - tol <= cx && cx <= right + tol && bottom - tol <= cy && cy <= top + tol {
+                    texts += 1;
+                    values += !x.r().words.iter().any(|w| w.r().text.chars().any(crate::unicode::isalpha)) as usize;
+                }
+            }
+            if 2 * values <= texts {
+                continue;
+            }
         }
         // the ends of all its rules
         let bottom = vv.iter().fold(bottom, |m, r| py::min(m, r.1));
@@ -791,7 +970,7 @@ pub fn grid_tables(blocks: &[Blk], horizontals: &[Rule], verticals: &[Rule], h: 
         }
         taken.extend(held.iter().map(|b| b.id()));
         let ids: HashSet<u64> = held.iter().flat_map(|b| b.r().boxes.iter().map(|x| x.id()).collect::<Vec<_>>()).collect();
-        out.push((t, ids));
+        out.push((t, ids, cut));
     }
     out
 }

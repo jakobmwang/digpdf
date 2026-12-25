@@ -14,9 +14,12 @@ use crate::unicode;
 use crate::geometry::{overlaps, EDGE_NOISE};
 use crate::maps::IndexMap;
 use crate::maps::{HashMap, HashSet};
+use crate::words::HALFWAY;
 
 /// lines: numbers in a column - the stripe between two numbers must stand through at least this many lines
 pub const NUMBER_DEPTH: i64 = 3;
+/// x a head's word gap: over a gutter at least this wide the words beside the gap are one head (header_of)
+const FAR: f64 = 5.0;
 /// x the grid's cell: a word that starts this far off a whole number of cells from the word before still stands on
 /// the grid - the file's rounding of positions
 pub const GRID_NOISE: f64 = 0.03;
@@ -1465,7 +1468,9 @@ pub fn operator(g1: &Gap, g2: &Gap) -> bool {
 /// piece in the number row's layout column.
 pub fn header_of(i: usize, l: &Line, here: &dyn Fn(i64) -> Line, lines: &[Ln], horizontals: &[Rule]) {
     // the number row's gutters: its boundaries, but not the two around an operator in a cell, which a later step takes
-    // away - the header is measured against the row's cells, »2.3 · 10 19« one of them
+    // away - the header is measured against the row's cells, »2.3 · 10 19« one of them. Nor the air between a
+    // currency's sign and its amount: they are one cell, »$      77.33« under »Fair Value«, whose words stand one over
+    // the sign and one over the amount - also where the amount is none, »$      —«
     let mut inner: HashSet<u64> = HashSet::default();
     for (g1, g2) in l.gaps.iter().zip(l.gaps.iter().skip(1)) {
         if operator(&g1.r(), &g2.r()) {
@@ -1473,7 +1478,10 @@ pub fn header_of(i: usize, l: &Line, here: &dyn Fn(i64) -> Line, lines: &[Ln], h
             inner.insert(g2.id());
         }
     }
-    let gut: Vec<Gp> = l.gaps.iter().filter(|g| g.r().boundary && !inner.contains(&g.id())).cloned().collect();
+    let gut: Vec<Gp> = l.gaps.iter().filter(|g| {
+        let g = g.r();
+        g.boundary && !inner.contains(&g.id) && !crate::tables::currency(&g.left.r().text)
+    }).cloned().collect();
     if !gut.iter().any(|g| g.r().number_depth >= NUMBER_DEPTH) {
         return;
     }
@@ -1623,7 +1631,13 @@ pub fn header_of(i: usize, l: &Line, here: &dyn Fn(i64) -> Line, lines: &[Ln], h
         }) {
             continue;
         }
+        // but a head's word gap is no gutter where the gutter under it is far wider (FAR): two heads over two columns that
+        // far apart stand further apart than the words of one text, and the two words are one head over both columns.
+        // »Pension Benefits  Other Benefits« over »2009  2008  2009  2008« was cut into a word a column. Where the
+        // columns stand close, their heads do too: »Final Synth« over »0.92  0.81«
+        let one_head = |x: &Gp, g: &Gp| { let x = x.r(); x.width() <= HALFWAY * x.ws && g.r().width() >= FAR * x.width() };
         if dividers.len() >= 2 && found.iter().all(|x| x.is_some()) && !covers {
+            let found: Vec<Option<Gp>> = found.iter().zip(&dividers).map(|(x, g)| x.clone().filter(|x| !one_head(x, g))).collect();
             for x in found.iter().flatten() {
                 x.w().boundary = true;
             }
@@ -1636,7 +1650,8 @@ pub fn header_of(i: usize, l: &Line, here: &dyn Fn(i64) -> Line, lines: &[Ln], h
                 let mx = py::max_of(m.words.iter().map(|w| w.r().r));
                 let mut under: Vec<Gp> = found.iter().flatten().cloned().collect();
                 under.extend(gut.iter().filter(|g| { let g = g.r(); m.words[0].r().x < g.lo && g.hi < mx }).cloned());
-                let (ulo, uhi) = (py::min_of(under.iter().map(|f| f.r().lo)), py::max_of(under.iter().map(|f| f.r().hi)));
+                let ulo = under.iter().map(|f| f.r().lo).fold(f64::INFINITY, f64::min);
+                let uhi = under.iter().map(|f| f.r().hi).fold(f64::NEG_INFINITY, f64::max);
                 let inner: Vec<&Gp> = m.gaps.iter().filter(|x| { let x = x.r(); x.lo >= ulo - x.em() && x.hi <= uhi + x.em() }).collect();
                 if !inner.is_empty() && inner.iter().all(|x| { let x = x.r(); x.wide && under.iter().any(|f| { let f = f.r(); overlaps(x.lo, x.hi, f.lo, f.hi) }) }) {
                     for x in inner {
@@ -1889,6 +1904,40 @@ pub fn running_text(i: usize, l: &Line, g: &Gp, lines: &[Ln]) -> bool {
     in_paragraph(i, &gr, lines) || first_line(i, g, &piece, lines)
 }
 
+/// The words from the one that opens a bracket to the one that closes it are one text where only word gaps stand between
+/// them: no gutter goes between two of them. »(in millions)«, centred over four columns of values, had its one space in
+/// the gutter between the second and the third, and was cut into »(in« and »millions)«. The bracket opens on a word
+/// without digits and closes on one with a letter: »( 1 )« is a marker, »[ ]« an empty check box, »(118)  (102)« two
+/// amounts. Words stream writes in a row, and no wide gap between them: a cell's open bracket is closed on its own next
+/// line, not by the cell beside it.
+pub fn brackets_kept(lines: &[Ln]) {
+    let mut kept: Vec<Gp> = vec![];
+    for l in lines {
+        // the gaps since the bracket opened
+        let mut open: Option<Vec<Gp>> = None;
+        for g in &l.r().gaps {
+            let gr = g.r();
+            let (a, b) = (gr.left.r(), gr.right.r());
+            if a.text.starts_with(['(', '[']) && a.text.chars().count() > 1 && !a.text.contains([')', ']']) && !has_digits(&a) {
+                open = Some(vec![]);
+            }
+            let Some(mut gaps) = open.take() else { continue };
+            if gr.wide || b.soi != a.soi + 1 || b.text.contains(['(', '[']) {
+                continue;
+            }
+            gaps.push(g.clone());
+            if !b.text.contains([')', ']']) {
+                open = Some(gaps);
+            } else if b.text.chars().any(char::is_alphabetic) {
+                kept.extend(gaps);
+            }
+        }
+    }
+    for g in kept {
+        g.w().boundary = false;
+    }
+}
+
 /// A wide gap in running text is no boundary.
 pub fn running_text_joined(lines: &[Ln]) {
     // a wide gap in running text is a word gap, however wide it is and whatever it lines up with on other lines: the
@@ -2002,6 +2051,7 @@ pub fn boundaries_of(lines: &[Ln], verticals: &[Rule], horizontals: &[Rule], mar
     heads_over_numbers(lines, horizontals);
     operators_joined(lines);
     brackets_closed(lines);
+    brackets_kept(lines);
     running_text_joined(lines);
     grid_and_groups_joined(lines);
     ruled_gaps(lines, verticals);

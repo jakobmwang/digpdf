@@ -1,7 +1,7 @@
 //! Drawn things: the rules, boxes, images and fills on a page (drawn_objects), turned into the page's
 //! reading direction (drawing_of), and the edges of columns that go on under a fill (hidden_edges).
 use crate::frame::mirrored;
-use crate::geometry::{overlaps, rotate, rotate_box, EDGE_NOISE};
+use crate::geometry::{rotate, rotate_box, EDGE_NOISE};
 use crate::paint::{clips_of, colour_of, form_matrices, Area, Box4, Colour4, Pt};
 use crate::pdfium::{Page, PageObject, R};
 use crate::py;
@@ -95,6 +95,19 @@ impl Reads {
             self.fill = 0;
         }
     }
+}
+
+/// Three of the lines or more lie one beyond the other, each no farther from the next than a rule is thick: no text
+/// stands between them, as it does between the rules of a table. Two are a double rule.
+fn hatched(ks: &[Box4]) -> bool {
+    [true, false].into_iter().any(|level| {
+        // (across: from, to, along: from, to), sorted by place across
+        let mut ls: Vec<Box4> = ks.iter().filter(|k| (k.2 - k.0 > k.3 - k.1) == level).map(|k| if level { (k.1, k.3, k.0, k.2) } else { (k.0, k.2, k.1, k.3) }).collect();
+        ls.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let next = |i: usize| (i + 1..ls.len()).take_while(|&j| ls[j].0 - ls[i].1 <= RULE_THICK)
+            .find(|&j| ls[j].0 >= ls[i].1 && py::min(ls[i].3, ls[j].3) > py::max(ls[i].2, ls[j].2));
+        (0..ls.len()).any(|i| next(i).is_some_and(|j| next(j).is_some()))
+    })
 }
 
 /// Every subpath of the path lies on one straight line (draw_mode): the points of each, a curve's control points too,
@@ -209,18 +222,57 @@ pub fn path_rectangles(obj: &PageObject, chain: &[R::FS_MATRIX], rd: &mut Reads,
     }
     let mut ordered = out.clone();
     sort_boxes(&mut ordered);
-    // by the left edge: only those that begin before k ends can overlap it
+    // by the left edge: only those that begin before k ends can overlap it. Two that meet edge to edge do not overlap,
+    // where a program writes the one's corner and width rounded, and the edges miss each other by the last digit
+    let into = |a0: f64, a1: f64, b0: f64, b1: f64| py::min(a1, b1) - py::max(a0, b0) > 0.01 * py::min(a1 - a0, b1 - b0);
     for (n, k) in ordered.iter().enumerate() {
         for m in &ordered[n + 1..] {
             if m.0 >= k.2 {
                 break;
             }
-            if overlaps(k.1, k.3, m.1, m.3) {
+            if into(k.0, k.2, m.0, m.2) && into(k.1, k.3, m.1, m.3) {
                 return None;
             }
         }
     }
-    Some(out)
+    Some(whole_fields(out))
+}
+
+/// The rectangles of one path, painted in one colour, with a thin one that stands along a wider one's whole side as part
+/// of that one: its edge is not seen, and it is no rule. A program fills a cell as its two margins, its values and the
+/// piece left over between them, and that piece can be as thin as a rule.
+fn whole_fields(mut out: Vec<Box4>) -> Vec<Box4> {
+    let thin = |k: &Box4| py::min(k.2 - k.0, k.3 - k.1) <= RULE_THICK;
+    if !out.iter().any(thin) || out.iter().all(thin) {
+        return out;
+    }
+    // across, and then up: the rectangle turned, so that one rule reads both
+    for _ in 0..2 {
+        let mut by_left: Vec<usize> = (0..out.len()).collect();
+        by_left.sort_by(|&a, &b| out[a].0.total_cmp(&out[b].0));
+        let mut by_right: Vec<usize> = (0..out.len()).collect();
+        by_right.sort_by(|&a, &b| out[a].2.total_cmp(&out[b].2));
+        // the field each thin one is a part of
+        let field: Vec<Option<usize>> = out.iter().map(|k| {
+            if k.2 - k.0 > RULE_THICK || k.3 - k.1 <= RULE_THICK {
+                return None;
+            }
+            let near = 0.01 * (k.3 - k.1);
+            let level = |j: &usize| !thin(&out[*j]) && (out[*j].1 - k.1).abs() <= near && (out[*j].3 - k.3).abs() <= near;
+            let left = by_right[by_right.partition_point(|&j| out[j].2 < k.0 - near)..].iter().copied()
+                .take_while(|&j| out[j].2 <= k.0 + near).find(level);
+            left.or_else(|| by_left[by_left.partition_point(|&j| out[j].0 < k.2 - near)..].iter().copied()
+                .take_while(|&j| out[j].0 <= k.2 + near).find(level))
+        }).collect();
+        for (i, f) in field.iter().enumerate() {
+            if let Some(j) = *f {
+                out[j] = (py::min(out[j].0, out[i].0), out[j].1, py::max(out[j].2, out[i].2), out[j].3);
+            }
+        }
+        out = out.into_iter().zip(field).filter(|(_, f)| f.is_none()).map(|(k, _)| k).collect();
+        out = out.into_iter().map(|k| (k.1, k.0, k.3, k.2)).collect();
+    }
+    out
 }
 
 /// `sorted(boxes)`: by their l, b, r, t in turn.
@@ -361,15 +413,30 @@ fn straight_slanted(obj: &PageObject, rd: &mut Reads) -> bool {
 }
 
 /// The path has a segment that is neither horizontal nor vertical, or a curve: not the grid of a table, which is
-/// drawn with horizontal and vertical lines only.
+/// drawn with horizontal and vertical lines only. A curve whose points all stand on one horizontal or vertical line is
+/// such a line.
 pub fn path_slanted(obj: &PageObject, rd: &mut Reads) -> bool {
     let mut prev: Option<Pt> = None;
+    let mut curve: Vec<Pt> = vec![]; // the points of the curve so far: where it begins, its two control points, its end
     for i in 0..segments(obj) {
         let sg = segment(obj, i);
         let p = rd.point(sg);
         let kind = kind_of(sg);
         if kind == R::FPDF_SEGMENT_BEZIERTO {
-            return true;
+            if curve.is_empty() {
+                curve.extend(prev);
+            }
+            curve.push(p);
+            if curve.len() == 4 {
+                let span = |f: fn(&Pt) -> f64| py::max_of(curve.iter().map(f)) - py::min_of(curve.iter().map(f));
+                let (dx, dy) = (span(|p| p.0), span(|p| p.1));
+                if py::min(dx, dy) > 0.01 * py::max(dx, dy) {
+                    return true;
+                }
+                curve.clear();
+            }
+            prev = Some(p);
+            continue;
         }
         if kind == R::FPDF_SEGMENT_LINETO {
             if let Some(q) = prev {
@@ -667,6 +734,20 @@ pub struct Piece {
     pub at: usize,
     /// drawn by a path only stroked with a segment neither level nor upright, or a curve (path_slanted)
     pub slanted: bool,
+    /// what it paints: of a path only stroked its lines, half the stroke's width around them (stroke_ink). Its box k is
+    /// pdfium's, and reaches further at the line's ends
+    pub inked: Box4,
+}
+
+/// Two pieces of a line, each long enough to be a rule on its own, with more air between what they paint than they are
+/// thick are two rules: one under »2017« over its two columns and one under »2016« over the next two, 4 pt apart and 1 pt
+/// thick. pdfium's boxes of such lines reach towards each other, so that the air between the boxes is too little. Shorter
+/// pieces are the dots and dashes of one line.
+fn two_rules(a: &Piece, b: &Piece, horizontal: bool) -> bool {
+    let along = |k: &Piece| if horizontal { (k.inked.0, k.inked.2) } else { (k.inked.1, k.inked.3) };
+    let thick = |k: &Piece| if horizontal { k.inked.3 - k.inked.1 } else { k.inked.2 - k.inked.0 };
+    let long = |k: &Piece| along(k).1 - along(k).0 > 4.0 * RULE_THICK;
+    long(a) && long(b) && along(b).0 - along(a).1 > py::max(thick(a), thick(b))
 }
 
 /// `str(colour)` as Python writes a tuple of ints or None: a rule's colour as a key.
@@ -872,6 +953,9 @@ pub fn sliver(k: Box4, fills: &[Box4]) -> bool {
 
 /// What drawn_objects finds on the page.
 pub struct Drawn {
+    /// the lines drawn in rules with little air between them (two_rules): (horizontal, the line from the first rule to the
+    /// last, its rules, its thickness, whether it shows and its objects)
+    pub parted: Vec<(bool, Rule, Vec<Rule>, f64, Seen)>,
     pub h: Vec<Rule>,
     pub v: Vec<Rule>,
     pub raster: Vec<Box4>,
@@ -950,6 +1034,8 @@ pub fn drawn_objects(page: &Page) -> Drawn {
     let on_page = { let k = crate::page::shown(page); (k.0 as f64, k.1 as f64, k.2 as f64, k.3 as f64) };
     let mut pieces: Vec<Piece> = vec![];
     let mut lined: Vec<(Box4, Vec<(usize, usize, usize)>, Option<Colour4>, usize, Option<bool>, usize)> = vec![];
+    // the lines of each path of upright lines alone
+    let mut combs: Vec<Vec<Piece>> = vec![];
     let mut grounds: Vec<GroundBox> = vec![];
     let mut rd = Reads::default();
     let (mut w_, mut hp) = page.size();
@@ -1148,6 +1234,25 @@ pub fn drawn_objects(page: &Page) -> Drawn {
                 if ks.len() == 1 && py::min(ks[0].2 - ks[0].0, ks[0].3 - ks[0].1) <= RULE_THICK {
                     line = Some(ks[0]);
                 }
+                // a path of several level or upright lines, each a subpath of its own, paints what each of them drawn
+                // alone paints: a program strokes all the rules of a page's tables as one path. Each line is a piece
+                // of a rule - and the path stays the drawing it is, whose extent a figure is found by. Lines joined at
+                // their ends are an outline, the counties of a map, and lines closer than a rule is thick are a
+                // hatching (hatched), the stripes of a flag. Upright lines alone wait for the level ones (combs); several
+                // in one place are an error bar
+                if ks.len() > 1 && ks.iter().all(|k| py::min(k.2 - k.0, k.3 - k.1) <= RULE_THICK) && encloses_nothing(obj, &mut rd) && !hatched(&ks) {
+                    let pen = colour_of(obj.raw, R::FPDFPageObj_GetStrokeColor);
+                    let lines: Vec<Piece> = ks.iter().map(|&k| Piece {
+                        k, made: vec![], colour: pen, index, seen: seen_on(pen, drawn_on(k, &under, paper, Some(painted))), at: under.under.len(), slanted: false, inked: k
+                    }).collect();
+                    // a line no longer than a rule is thick is a dot: the cap of an error bar
+                    let long: Vec<&Box4> = ks.iter().filter(|k| py::max(k.2 - k.0, k.3 - k.1) > RULE_THICK).collect();
+                    if long.iter().any(|k| k.2 - k.0 > k.3 - k.1) {
+                        pieces.extend(lines);
+                    } else if long.iter().any(|k| (k.0 - long[0].0).abs() > RULE_THICK) {
+                        combs.push(lines);
+                    }
+                }
             }
             let ink_colour = if thin && kind == R::FPDF_PAGEOBJ_PATH {
                 rd.draw_mode(obj);
@@ -1162,7 +1267,10 @@ pub fn drawn_objects(page: &Page) -> Drawn {
                 Some(true)
             };
             if thin && py::max(r - l, t - b) > 4.0 * RULE_THICK {
-                pieces.push(Piece { k: (l, b, r, t), made: vec![], colour: ink_colour, index, seen, at: under.under.len(), slanted });
+                let strokes = if kind == R::FPDF_PAGEOBJ_PATH && rd.fill == 0 { stroke_ink(obj, &chain, &mut rd) } else { vec![] };
+                let inked = strokes.into_iter().map(|k| cut_box(k, shows)).filter(|k| k.2 >= k.0 && k.3 >= k.1)
+                    .reduce(|u, k| (py::min(u.0, k.0), py::min(u.1, k.1), py::max(u.2, k.2), py::max(u.3, k.3)));
+                pieces.push(Piece { k: (l, b, r, t), made: vec![], colour: ink_colour, index, seen, at: under.under.len(), slanted, inked: inked.unwrap_or((l, b, r, t)) });
                 continue;
             }
             let before = [raster.len(), vector.len(), curves.len(), ink.len(), fills.len()];
@@ -1205,13 +1313,37 @@ pub fn drawn_objects(page: &Page) -> Drawn {
             let after = [raster.len(), vector.len(), curves.len(), ink.len(), fills.len()];
             let made: Vec<(usize, usize, usize)> = (0..5).map(|j| (j, before[j], after[j])).collect();
             if thin {
-                pieces.push(Piece { k: (l, b, r, t), made: made.clone(), colour: ink_colour, index, seen, at: under.under.len(), slanted });
+                pieces.push(Piece { k: (l, b, r, t), made: made.clone(), colour: ink_colour, index, seen, at: under.under.len(), slanted, inked: (l, b, r, t) });
             }
             if let Some(line) = line {
                 let pen = colour_of(obj.raw, R::FPDFPageObj_GetStrokeColor);
                 lined.push((line, made, pen, index, seen_on(pen, beneath), under.under.len()));
             }
         }
+    }
+    // a path of upright lines alone draws a table's columns where one of them meets a level line, or a line of another
+    // such path that does - a program draws the columns' lines anew in each row, end to end; where none does, they are
+    // the marks between the groups on a chart's axis, »Real | Inflation | Reaction«
+    let meet = |r: &Box4, k: &Box4| r.0 - RULE_THICK <= k.2 && k.0 <= r.2 + RULE_THICK && r.1 - RULE_THICK <= k.3 && k.1 <= r.3 + RULE_THICK;
+    let mut known: Vec<Box4> = if combs.is_empty() { vec![] } else {
+        pieces.iter().map(|p| p.k).chain(lined.iter().map(|l| l.0)).filter(|k| k.2 - k.0 > k.3 - k.1).collect()
+    };
+    // or where one of them stands with both its ends on level edges of drawn boxes wider than the path itself, the frame
+    // around a form's columns and the box of its heads; the marks on a chart's axis stand in no such box
+    let boxes: Vec<Box4> = if combs.is_empty() { vec![] } else { fills.iter().map(|f| (f.0, f.1, f.2, f.3)).chain(vector.iter().map(|f| (f.0, f.1, f.2, f.3))).collect() };
+    let (framed, left): (Vec<_>, Vec<_>) = combs.into_iter().partition(|c| {
+        let (x0, x1) = (py::min_of(c.iter().map(|p| p.k.0)), py::max_of(c.iter().map(|p| p.k.2)));
+        let on = |y: f64| boxes.iter().any(|f| f.0 < x0 - RULE_THICK && f.2 > x1 + RULE_THICK && ((f.1 - y).abs() <= RULE_THICK || (f.3 - y).abs() <= RULE_THICK));
+        c.iter().any(|p| on(p.k.1) && on(p.k.3))
+    });
+    combs = left;
+    known.extend(framed.iter().flatten().map(|p| p.k));
+    pieces.extend(framed.into_iter().flatten());
+    while !known.is_empty() {
+        let (found, left): (Vec<_>, Vec<_>) = combs.into_iter().partition(|c| c.iter().any(|p| known.iter().any(|r| meet(r, &p.k))));
+        combs = left;
+        known = found.iter().flatten().map(|p| p.k).collect();
+        pieces.extend(found.into_iter().flatten());
     }
     // what is painted over a piece or a line later may cover it (shows_under)
     for k in pieces.iter_mut() {
@@ -1265,6 +1397,8 @@ pub fn drawn_objects(page: &Page) -> Drawn {
             .then(a.1.made.cmp(&b.1.made))
             .then(a.1.index.cmp(&b.1.index))
     });
+    // the ends of two rules on one line that are not joined (two_rules), as (horizontal, end, begin)
+    let mut breaks: Vec<(bool, f64, f64)> = vec![];
     let mut g = 0;
     while g < keyed.len() {
         let mut e = g;
@@ -1290,10 +1424,20 @@ pub fn drawn_objects(page: &Page) -> Drawn {
             let mut runs: Vec<(Vec<Piece>, f64, f64)> = vec![];
             line.sort_by(|a, b| along_piece(a, horizontal).0.partial_cmp(&along_piece(b, horizontal).0).unwrap_or(std::cmp::Ordering::Equal));
             for k in line {
-                let (lo, hi) = along_piece(&k, horizontal);
-                let joins = runs.last().is_some_and(|(run, _, end)| {
+                let (mut lo, hi) = along_piece(&k, horizontal);
+                let mut joins = runs.last().is_some_and(|(run, _, end)| {
                     lo <= end + py::max(piece_thick(&k, horizontal), piece_thick(run.last().unwrap(), horizontal))
                 });
+                if joins {
+                    let last = runs.last_mut().unwrap();
+                    let end = last.2;
+                    if last.0.iter().filter(|p| along_piece(p, horizontal).1 >= end).all(|p| two_rules(p, &k, horizontal)) {
+                        joins = false;
+                        last.2 = last.0.iter().map(|p| if horizontal { p.inked.2 } else { p.inked.3 }).fold(last.1, f64::max);
+                        lo = if horizontal { k.inked.0 } else { k.inked.1 };
+                        breaks.push((horizontal, last.2, lo));
+                    }
+                }
                 if joins {
                     let last = runs.last_mut().unwrap();
                     last.0.push(k);
@@ -1395,15 +1539,33 @@ pub fn drawn_objects(page: &Page) -> Drawn {
     // two rules in the same colour on one line, whose ends touch the same rule across from either side, are one rule:
     // the rule across is drawn over the crossing, and the line goes on through it - Excel stops a column's edge at the
     // edge of each rule between two rows, so the edge of the column is as many rules as there are rows
+    let mut parted: Vec<(bool, Rule, Vec<Rule>, f64, Seen)> = vec![];
+    // two rules are not joined there: their ends stand at such a break, within the thickness t - the same rule drawn twice
+    // ends in two places
+    let broken = |horizontal: bool, end: f64, begin: f64, t: f64| breaks.iter().any(|&(h, e, b)| h == horizontal && (e - end).abs() <= t && (b - begin).abs() <= t);
     for horizontal in [true, false] {
         let mut rules: Vec<(Rule, Width)> = (if horizontal { &h } else { &v }).iter().copied().zip(width[&horizontal].iter().cloned()).collect();
         rules.sort_by(|a, b| (a.0.0, a.0.1).partial_cmp(&(b.0.0, b.0.1)).unwrap_or(std::cmp::Ordering::Equal));
         let across: Vec<(Rule, Width)> = (if horizontal { &v } else { &h }).iter().copied().zip(width[&!horizontal].iter().cloned()).collect();
-        // rules on one line: each one's middle within the first one's thickness
+        // a rule in another colour fills the gap between two rules on one line, from the one to the other: the white rule
+        // between the black edges of two groups of columns drawn apart, where the lines of neither go on. A longer one is
+        // a line of its own, under or over both
+        let every = rules.clone();
+        let painted = |at: f64, end: f64, begin: f64, col: &String, t: f64| every.iter().any(|((y, a, b), (w, c, ..))| {
+            c != col && (y - at).abs() <= py::max(*w, t) / 2.0 && (a - end).abs() <= t && (b - begin).abs() <= t
+        });
+        // rules of one colour on one line: each one's middle within the first one's thickness. A white line of the table's
+        // ground between two black ones is no part of theirs
         let mut lines: Vec<Vec<(Rule, Width)>> = vec![];
+        let mut last: HashMap<String, usize> = HashMap::default(); // the last line of each colour
         for r in rules {
-            let joins = lines.last().is_some_and(|l| (r.0.0 - l[0].0.0).abs() <= py::max(r.1.0, l[0].1.0) / 2.0);
-            if joins { lines.last_mut().unwrap().push(r) } else { lines.push(vec![r]) }
+            match last.get(&r.1.1).copied().filter(|&n| (r.0.0 - lines[n][0].0.0).abs() <= py::max(r.1.0, lines[n][0].1.0) / 2.0) {
+                Some(n) => lines[n].push(r),
+                None => {
+                    last.insert(r.1.1.clone(), lines.len());
+                    lines.push(vec![r]);
+                }
+            }
         }
         let mut out: Vec<(Rule, Width)> = vec![];
         for mut line in lines {
@@ -1412,7 +1574,7 @@ pub fn drawn_objects(page: &Page) -> Drawn {
             for ((at, lo, hi), (w, col, seen, objs, shade)) in line {
                 if let Some(((at0, lo0, hi0), (w0, col0, seen0, objs0, _))) = joined.last() {
                     let t = py::max(w, *w0);
-                    if col == *col0 && (lo <= hi0 + t || across.iter().any(|((y, a, b), (vw, ..))| {
+                    if col == *col0 && (lo <= hi0 + t && !broken(horizontal, *hi0, lo, t) || !painted(*at0, *hi0, lo, col0, t) && across.iter().any(|((y, a, b), (vw, ..))| {
                         y - vw / 2.0 - t <= *hi0 && lo <= y + vw / 2.0 + t && a - t <= at && at <= b + t
                     })) {
                         let merged = ((*at0, *lo0, py::max(*hi0, hi)), (t, col, rule_shows([*seen0, seen]), objs0.union(&objs).copied().collect(), shade));
@@ -1421,6 +1583,12 @@ pub fn drawn_objects(page: &Page) -> Drawn {
                     }
                 }
                 joined.push(((at, lo, hi), (w, col, seen, objs, shade)));
+            }
+            for run in joined.chunk_by(|a, b| broken(horizontal, a.0.2, b.0.1, py::max(a.1.0, b.1.0))).filter(|r| r.len() > 1) {
+                let ((at, lo, _), (.., shade)) = &run[0];
+                let objs = run.iter().flat_map(|(_, w)| w.3.iter().copied()).collect();
+                parted.push((horizontal, (*at, *lo, run[run.len() - 1].0.2), run.iter().map(|(r, _)| *r).collect(),
+                             py::max_of(run.iter().map(|(_, w)| w.0)), (rule_shows(run.iter().map(|(_, w)| w.2)), objs, *shade)));
             }
             out.extend(joined);
         }
@@ -1543,7 +1711,7 @@ pub fn drawn_objects(page: &Page) -> Drawn {
     hidden_images.retain(|(_, _, sha, _, drawn)| !shown_drawn.iter().any(|(b, s)| s == sha && same(b, drawn)));
     hidden_images.sort_by_key(|x| x.0);
     let hidden_images: Vec<(Box4, String, crate::hidden::Ways)> = hidden_images.into_iter().map(|(_, b, s, w, _)| (b, s, w)).collect();
-    Drawn { h, v, raster, sha256, hidden_images, vector, curves, reversed, shaped, ink, fills, hw, vw, seen, grounds, strokes, lines }
+    Drawn { parted, h, v, raster, sha256, hidden_images, vector, curves, reversed, shaped, ink, fills, hw, vw, seen, grounds, strokes, lines }
 }
 
 /// The drawn things on a page (drawing_of), in the page's reading direction: the rules, horizontals as (y, x0, x1)
@@ -1569,6 +1737,8 @@ pub struct Drawing {
     pub fill: Vec<FillBox>,
     pub grounds: Vec<GroundBox>,
     pub page: (f64, f64),
+    /// the page's edges, as pdfium shows it (page::shown)
+    pub edges: Box4,
     pub direction: f64,
     pub segments: Vec<Box4>,
     pub thickness: IndexMap<(bool, RuleKey), f64>,
@@ -1596,6 +1766,16 @@ pub struct Drawing {
     /// (y, x0, x1), their thickness and colour: they may decorate text as a rule may (word_decorations), and are in
     /// seen as rules are
     pub lines: Vec<(Rule, f64, Option<Colour4>)>,
+    /// the horizontal lines drawn in rules with little air between them (two_rules), each the line from its first rule to
+    /// its last, and its rules: such a line decorates text as one, and the rules it is drawn in do not each
+    pub parted: Vec<(Rule, Vec<Rule>)>,
+}
+
+impl Drawing {
+    /// The horizontal rules that show on the page: not one drawn in the colour of what is under it, or covered.
+    pub fn shown_across(&self) -> Vec<Rule> {
+        self.horizontals.iter().copied().filter(|r| self.seen.get(&(true, rule_key(*r))).is_none_or(|s| s.0 != Some(false))).collect()
+    }
 }
 
 /// The drawn things on the page, in the page's coordinates (drawn_objects) - rotated into the page's reading direction
@@ -1650,6 +1830,7 @@ pub fn drawing_of(page: &Page, direction: f64, mirror: bool) -> Drawing {
         fill: d.fills.iter().cloned().filter(|b| small((b.0, b.1, b.2, b.3))).collect(),
         grounds: d.grounds.iter().map(|g| if small((g.0, g.1, g.2, g.3)) { g.clone() } else { (g.0, g.1, g.2, g.3, Ground::Paper, vec![]) }).collect(),
         page: (w_, hs),
+        edges: { let k = crate::page::shown(page); (k.0 as f64, k.1 as f64, k.2 as f64, k.3 as f64) },
         direction,
         segments,
         thickness,
@@ -1663,6 +1844,7 @@ pub fn drawing_of(page: &Page, direction: f64, mirror: bool) -> Drawing {
         fields: vec![],
         strokes: strokes_of(&d.strokes, |k| k),
         lines: vec![],
+        parted: vec![],
     };
     // where each rule is drawn on the page, for the page to say whether it shows
     let drawn = |horizontal: bool, r: Rule, w: f64| {
@@ -1693,6 +1875,20 @@ pub fn drawing_of(page: &Page, direction: f64, mirror: bool) -> Drawing {
             let rule = ((b + t) / 2.0, l, r);
             out.lines.push((rule, t - b, pen));
             out.seen.entry((true, rule_key(rule))).or_insert((shown, k, BTreeSet::from([index]), pen));
+        }
+        let boxed = |horizontal: bool, (at, lo, hi): Rule| if horizontal { (lo, at, hi, at) } else { (at, lo, at, hi) };
+        for (horizontal, line, rules, w, (shown, objs, pen)) in &d.parted {
+            let across = |r: Rule| {
+                let (l, b, r, t) = turn(boxed(*horizontal, r));
+                (r - l >= t - b).then_some(((b + t) / 2.0, l, r))
+            };
+            let Some(whole) = across(*line) else { continue };
+            let (l, b, r, t) = boxed(*horizontal, *line);
+            let h = w / 2.0;
+            let k = if *horizontal { (l, b - h, r, t + h) } else { (l - h, b, r + h, t) };
+            out.parted.push((whole, rules.iter().filter_map(|&r| across(r)).collect()));
+            out.thickness.insert((true, rule_key(whole)), *w);
+            out.seen.entry((true, rule_key(whole))).or_insert((*shown, k, objs.clone(), *pen));
         }
     };
     if direction == 0.0 && !mirror {
@@ -1746,6 +1942,7 @@ pub fn drawing_of(page: &Page, direction: f64, mirror: bool) -> Drawing {
     }).collect();
     let (l, b, r, t) = rotate_box((0.0, 0.0, w_, hs), direction);
     out.page = (r - l, t - b);
+    out.edges = turn(out.edges);
     out.hidden = hidden_edges(&out);
     out
 }

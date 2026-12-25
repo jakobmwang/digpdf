@@ -1444,16 +1444,24 @@ fn write_parts(parts: &[Part], images: &[(usize, K4, bool)], drawings: &[(usize,
                 let s = section(vec![Item::Cells(table_of(&tr, None))], table_box(&bs), Some("region"), &bs);
                 add(&mut sections, n, s);
             } else {
+                let apart = rows.clone();
                 let rows = if flat {
                     rows
                 } else {
                     let joinable: Vec<bool> = rows.iter().map(|(r, _)| formula(&r.r().cells).is_none()).collect();
                     head_lines(rows, &joinable, horizontals)
                 };
+                let rows = if flat || slotted { rows } else { signs_joined(rows) };
                 let tr: Vec<(Vec<Field>, Option<Vec<Bx>>)> = rows.iter().map(|(r, f)| (f.clone(), formula(&r.r().cells))).collect();
                 let mut cells = if flat { table_of(&tr, None) } else { table_of(&tr, Some(region)) };
                 if !flat {
                     cells.heads = crate::heads::head_rows(&rows, horizontals);
+                    // where no row is head after the lines were joined, the rows made of head rows alone are the head still
+                    if cells.heads.is_empty() && rows.len() < apart.len() {
+                        let boxes = |r: &Rw| r.r().cells.iter().filter(|c| c.has_boxes()).flat_map(|c| c.r().boxes.iter().map(|x| x.id()).collect::<Vec<_>>()).collect::<Vec<u64>>();
+                        let of_head: crate::maps::HashSet<u64> = crate::heads::head_rows(&apart, horizontals).iter().flat_map(|&i| boxes(&apart[i].0)).collect();
+                        cells.heads = (0..rows.len()).filter(|&i| { let b = boxes(&rows[i].0); !b.is_empty() && b.iter().all(|x| of_head.contains(x)) }).collect();
+                    }
                 }
                 let s = section(vec![Item::Cells(cells)], table_box(&bs), None, &bs);
                 add(&mut sections, n, s);
@@ -1461,6 +1469,79 @@ fn write_parts(parts: &[Part], images: &[(usize, K4, bool)], drawings: &[(usize,
         }
     }
     sections
+}
+
+/// The rows of a table with each sign that stands before a label - »- obligations«, »+ afskrivninger«, »+/- regulering«
+/// - written as the label's beginning, not in a column of its own. A column holds such signs where each text that
+/// begins in it is a sign - dashes, »+«, »=«, »±«, a bullet - with a text of words in the next cell of its row, at most
+/// two and a half line heights from it, or goes on over the column's right edge, as the labels without a sign do. A
+/// dash for no value stands farther from the words after it, and a bullet that stands alone in another column too is a
+/// tick in a column of its own (»Upstream | Own operations | Downstream« over »•  •« before the text about them).
+/// The column is gone where no row has a text on each side of its right edge then. A dash between two numbers in every
+/// row that has it is the middle of a range, and the three are one text.
+fn signs_joined(rows: Vec<(Rw, Vec<Field>)>) -> Vec<(Rw, Vec<Field>)> {
+    let before = rows.clone();
+    let mut rows = rows;
+    let text = |f: Option<&Field>| match f { Some(Field::Text(t)) => crate::heads::plain(t).trim().to_string(), _ => String::new() };
+    let sign = |t: &str| {
+        let (dash, maths) = (|c: char| unicode::category(c) == "Pd", |c: char| "+−±=•".contains(c));
+        t.chars().count() <= 3 && t.chars().any(|c| dash(c) || maths(c)) && t.chars().all(|c| dash(c) || maths(c) || c == '/')
+    };
+    let words = |t: &str| !crate::heads::number(t) && t.chars().zip(t.chars().skip(1)).any(|(a, b)| a.is_alphabetic() && b.is_alphabetic());
+    let join = |f: &mut Vec<Field>, a: usize, b: usize| {
+        if let (Field::Text(s), Field::Text(t)) = (&f[a], &f[b]) {
+            f[a] = Field::Text(format!("{} {}", s.trim(), t.trim()));
+            f[b] = Field::Left;
+        }
+    };
+    let mut k = 0;
+    while rows.iter().all(|(_, f)| k + 1 < f.len()) {
+        let next = |f: &[Field]| (k + 1..f.len()).find(|&j| f[j] != Field::Left).unwrap_or(f.len());
+        let near = |r: &Rw, a: &str, b: &str| {
+            let of = |t: &str| r.r().cells.iter().filter(|c| c.has_boxes() && crate::heads::plain(&crate::tables::cell_text(c)).trim() == t).cloned().collect::<Vec<Blk>>();
+            let after = of(b);
+            of(a).iter().any(|c| {
+                let lh = py::max_of(c.r().boxes.iter().map(|x| x.lh()));
+                after.iter().any(|d| (-lh..=2.5 * lh).contains(&(d.x() - c.rt()).max(c.x() - d.rt())))
+            })
+        };
+        let signs: Vec<bool> = rows.iter().map(|(r, f)| sign(&text(f.get(k))) && words(&text(f.get(next(f)))) && near(r, &text(f.get(k)), &text(f.get(next(f))))).collect();
+        // »•« or »+« alone in another column too, before no words: a mark in a column of its own, as a tick is
+        let mark = rows.iter().zip(&signs).filter(|(_, s)| **s).map(|((_, f), _)| text(f.get(k))).any(|t| {
+            !t.chars().all(|c| unicode::category(c) == "Pd")
+                && rows.iter().any(|(_, f)| (0..f.len()).any(|j| j != k && text(f.get(j)) == t && !(j + 1..f.len()).find(|&i| f[i] != Field::Left).is_some_and(|i| words(&text(f.get(i))))))
+        });
+        let held = !mark && signs.iter().any(|&s| s) && rows.iter().zip(&signs).all(|((_, f), &s)| {
+            s || f[k] == Field::Left || f[k] != Field::Up && f[k + 1] != Field::Up && (text(f.get(k)).is_empty() || f[k + 1] == Field::Left)
+        });
+        if held {
+            // »1 – 10 years«: a dash between two numbers in every row that has it is the middle of a range, one text
+            let first = |t: &str| t.chars().find(|&c| unicode::isalnum(c)).is_some_and(|c| c.is_ascii_digit());
+            let range = k > 0 && rows.iter().zip(&signs).all(|((_, f), &s)| {
+                if s { text(f.get(k)).chars().all(|c| unicode::category(c) == "Pd") && crate::heads::number(&text(f.get(k - 1))) && first(&text(f.get(next(f)))) }
+                else { text(f.get(k - 1)).is_empty() || f[k] == Field::Left || f[k - 1] == Field::Left }
+            });
+            for ((_, f), _) in rows.iter_mut().zip(&signs).filter(|(_, s)| **s) {
+                let j = (k + 1..f.len()).find(|&j| f[j] != Field::Left).unwrap();
+                join(f, k, j);
+                if range {
+                    join(f, k - 1, k);
+                }
+            }
+            if range {
+                k -= 1;
+            }
+            while rows.iter().all(|(_, f)| k + 1 < f.len()) && rows.iter().all(|(_, f)| f[k] != Field::Left && text(f.get(k)).is_empty() || text(f.get(k + 1)).is_empty()) {
+                for (_, f) in rows.iter_mut() {
+                    let gone = if text(f.get(k + 1)).is_empty() { k + 1 } else { k };
+                    f.remove(gone);
+                }
+            }
+        }
+        k += 1;
+    }
+    // one column is no table
+    if rows.iter().all(|(_, f)| f.len() < 2) { before } else { rows }
 }
 
 /// The boxes of a part that is lines of text set on a grid - a block, a row or a table read from the distances, not a

@@ -1,6 +1,6 @@
 [package]
 name = "digpdf"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 description = "PDF to HTML for AI agents and ingestion pipelines"
 license = "MIT OR Apache-2.0"

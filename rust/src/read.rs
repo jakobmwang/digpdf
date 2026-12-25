@@ -672,17 +672,20 @@ fn blocks_parts(rd: &Reading, blocks: &[Blk], held: &HashMap<u64, Vec<Blk>>, pag
     let (drawing, h) = (&rd.drawing, rd.h);
     let (verticals, horizontals) = (&drawing.verticals, &drawing.horizontals);
     let fields: Vec<crate::geometry::Box4> = drawing.fields.iter().map(|f| f.0).collect();
-    let grids = grid_tables(blocks, horizontals, verticals, h, &drawing.thickness, &drawing.fill, &fields, &shown_images(drawing, h));
+    let grids = grid_tables(blocks, horizontals, verticals, h, &drawing.thickness, &drawing.fill, &drawing.shown_across(), &fields, &shown_images(drawing, h), drawing.edges);
     let parts = if blocks.is_empty() { vec![] } else { crate::tables::heads_over(in_grids(singles(regions_of(blocks, verticals, horizontals, false), blocks), &grids), verticals, horizontals, &drawing.fill) };
     // a box drawn around a side is its frame: the straight lines it is drawn with, its top and its bottom, are rules
-    // (framed_apart)
+    // (framed_apart). A line that is a rule already is that one rule
+    let thick = crate::drawing::RULE_THICK;
     let mut edges: Vec<Rule> = horizontals.clone();
-    edges.extend(drawing.segments.iter().filter(|s| s.2 - s.0 > s.3 - s.1).map(|&(l, b, r, t)| ((b + t) / 2.0, l, r)));
+    edges.extend(drawing.segments.iter().filter(|s| s.2 - s.0 > s.3 - s.1).map(|&(l, b, r, t)| ((b + t) / 2.0, l, r))
+        .filter(|e| !horizontals.iter().any(|h| (h.0 - e.0).abs() <= thick && (h.1 - e.1).abs() <= thick && (h.2 - e.2).abs() <= thick)));
     // a head that comes again is cut from the rows over it (head_again) and stands over the rows under it: it is
     // theirs (heads_over); in the tables as they then are, a label that goes on in the next row is one cell
-    // (labels_joined)
+    // (labels_joined), and a heading over the first row of its group is a row of its own (headings_apart)
     let parts = crate::tables::heads_over(head_again(crate::tables::framed_apart(parts, &edges), verticals, horizontals, &drawing.fill), verticals, horizontals, &drawing.fill);
-    let mut parts = crate::tables::numbered_heads(crate::tables::labels_joined(parts, horizontals, &drawing.fill));
+    let parts = crate::tables::numbered_heads(crate::tables::headings_apart(crate::tables::labels_joined(parts, horizontals, &drawing.fill)));
+    let mut parts = crate::tables::titles_apart(crate::tables::lines_apart(parts, verticals), verticals, horizontals, &drawing.fill);
     if page {
         parts = edges_in_place(parts);
     }

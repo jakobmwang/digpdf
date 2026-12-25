@@ -8,7 +8,7 @@ use crate::dump::Dump;
 use crate::paint::{box_on_page, clips_of, colour_of, form_matrices, in_box, Area, Box4, Colour4, Paint, Pt};
 use crate::pdfium::{Document, Page, TextPage, R};
 use crate::py;
-use crate::render::{render_size, Judged, COLOUR_TOL, GRID};
+use crate::render::{indistinct, render_size, Judged, GRID};
 use crate::maps::{IndexMap, IndexSet};
 use std::collections::BTreeSet;
 use crate::maps::HashMap;
@@ -94,10 +94,10 @@ impl Dump for Ways {
 ///   covered      the point is painted opaquely by something drawn later in the stream - not for invisible text:
 ///                being covered does not make it more hidden
 ///   invisible    render mode 3 or 7, or alpha 0
-///   samecolour   the text's colour is the background's within COLOUR_TOL, and the background is known: the last
-///                thing drawn under the glyph's middle before the text is an opaque filled path, or there is nothing
-///                (the paper is white). If it is an image, a shading or something transparent, the background is
-///                unknown. Not for invisible text
+///   samecolour   an eye does not tell the text's colour from the background's (indistinct), and the background is
+///                known: the last thing drawn under the glyph's middle before the text is an opaque filled path, or
+///                there is nothing (the paper is white). If it is an image, a shading or something transparent, the
+///                background is unknown. Not for invisible text
 ///   tiny         the font size is under MICRO times the page's plain one (the median over the page's glyphs)
 ///
 /// The first three apply to each point, the last three to the whole glyph. The ways are the glyph's own (invisible, the
@@ -327,8 +327,7 @@ pub fn hidden_glyphs(doc: &Document, n: usize, page: &Page, tp: &TextPage) -> (I
                 Some(m) => if m.area.is_some() && m.opaque { m.colour } else { None },
             };
             if let (Some(known), Some(colour)) = (known, colour) {
-                let (a, b) = ([colour.0, colour.1, colour.2], [known.0, known.1, known.2]);
-                if (0..3).all(|j| (a[j] as i64 - b[j] as i64).abs() <= COLOUR_TOL as i64) {
+                if indistinct([colour.0, colour.1, colour.2].map(|v| v as i64), [known.0, known.1, known.2].map(|v| v as i64)) {
                     reasons |= SAMECOLOUR;
                 }
             }

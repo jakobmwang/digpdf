@@ -23,6 +23,8 @@ struct Shown {
     face: Option<String>,
     /// the colour most of its letters have
     colour: (i64, i64, i64),
+    /// its first cell is a list's marker alone (write::list_marker)
+    marked: bool,
 }
 
 /// A cell's text without its tags and marks, a line break as a space.
@@ -96,6 +98,9 @@ fn shown_of(row: &Rw, fields: &[Field]) -> Option<Shown> {
     // a few Latin letters in a script without case, not »A | B | C«
     let (upper, lower) = (text.chars().filter(|c| c.is_uppercase()).count(), text.chars().filter(|c| c.is_lowercase()).count());
     let said = text.chars().filter(|c| unicode::isalnum(*c)).count();
+    let marked = row.r().cells.iter().find(|c| c.has_boxes()).is_some_and(|c| {
+        c.r().boxes.len() == 1 && c.r().boxes[0].r().words.len() == 1 && crate::write::list_marker(&c.r().boxes[0].r().words[0])
+    });
     Some(Shown {
         cells,
         bold: letters > 0 && bold == letters,
@@ -104,6 +109,7 @@ fn shown_of(row: &Rw, fields: &[Field]) -> Option<Shown> {
         mixed: matches!(ground, Some(Value::Bool(true))),
         face: faces.iter().max_by_key(|(_, n)| **n).map(|(f, _)| f.clone()),
         colour: colours.iter().max_by_key(|(_, n)| **n).map_or((0, 0, 0), |(c, _)| (c.0 as i64, c.1 as i64, c.2 as i64)),
+        marked,
     })
 }
 
@@ -142,7 +148,8 @@ pub fn family(face: &str) -> String {
 ///
 /// A row with no letter and no digit is passed over. A row that names no column cannot be a head row: its one
 /// cell begins in the table's first column of text, or lies over all its columns - a title read into the table, a
-/// section's row, a list's title. At the top such rows are passed over; further down, the first of them ends the
+/// section's row, a list's title - or it is a list's marker and one text beside it, with columns after the two: »f) |
+/// Finance costs« over the rows of its group. At the top such rows are passed over; further down, the first of them ends the
 /// head; and they are no rows to compare with. The head is the longest run of rows from the first that names
 /// columns, with two rows that name columns under it at least, where
 ///
@@ -161,20 +168,33 @@ pub fn family(face: &str) -> String {
 ///     thick rule over it and a thin one under it. A row of amounts is a row where one under it is written as it is:
 ///     »Net Income | $1,994 | …« over a rule over the comprehensive income's »(1,234)«. And what has no number under it
 ///     says nothing: the prices of oil, gas and liquids over »TOTAL (per Boe)« alone, a row of dollar signs and dashes,
-///     items of a list over a rule, a row of amounts over a footnote with »70%« in its sentence.
+///     items of a list over a rule, a row of amounts over a footnote with »70%« in its sentence; or
+///   - it names the years of its columns: one row of it has right of the stub two cells at least that name a year
+///     (yeared), and else words, the stub is empty over every other row of it, and each row of it is written as none of
+///     the numbers under it (shape) - »(Dollars in millions) | 2008 | 2007 | Change« over »$4,181.7«, with one rule under
+///     the whole of it or none. A column with a value of four digits and no separator tells nothing: it is written as
+///     the year is; or
+///   - it is words or years over numbers column by column: each cell of it right of the stub stands over two values at
+///     least, most of them numbers and none written as the cell is, while other columns may hold words. The stub is
+///     empty over all of it (»| Page« over a table of contents), or one row of it is in the stub and has a rule under
+///     it (»State | Number of Stores«), or that row is words over numbers. »Expected life | 6 years | 5 years« under
+///     the years is a row of values.
+///
+/// Over one row alone that names columns, a head is told by that row (over_one_row): »Year Ended December 31,« and
+/// »2013 | 2012 | 2011« over »Restructuring charge | $12 | $99 | $19«.
 ///
 /// A head so told goes on down to the first row with anything in the table's first column of text - the stub, where the
-/// rows from there have their labels, most of them and two at least: the lines of a head that leaves the stub empty
+/// rows from there have their labels, most of them and two at least, the heading over a group of rows among them: the lines of a head that leaves the stub empty
 /// stand over the labels, also where they are set like the body (»Total | Index: | Annual«, »Dec. 2008 = 100 | growth«,
 /// »rates (%)« and the columns' numbers »1 2 3 … 9« under the bold »Total | MFIs | …«). The stub alone tells no head:
 /// an empty first cell begins many a body (twelve tables without a head among the 213 below). A first column of ticks
 /// (»√«) or of a list's dashes holds no labels.
 ///
 /// The size is not asked: a size of its own sets few heads apart and many rows that are none - a note, a mark, a
-/// cell over several lines. Nothing else is marked: no head further down, no first column of labels, no table with
-/// fewer than three rows that name columns.
+/// cell over several lines. Nothing else is marked: no head further down, no first column of labels.
 ///
-/// Measured on 213 tables of the test documents looked at on their pages (103 with a head): this marks 75, 69 with all
+/// Measured on 213 tables of the test documents looked at on their pages (103 with a head), before the last two of
+/// these ways, column by column and over one row, were added: this marks 75, 69 with all
 /// their head rows, 4 with some, 2 wrongly, and misses 28; of 40 marked tables drawn from the rest of the test
 /// documents, 32 were right, 3 had some of their head rows and 5 were wrong - most of them no tables, or a line read
 /// into the table above its head. The looks alone mark 50, 4 and 1; words over numbers alone 39, 6 and 1.
@@ -187,6 +207,7 @@ pub fn head_rows(rows: &[(Rw, Vec<Field>)], horizontals: &[crate::drawing::Rule]
     let names = |i: usize| {
         let c = &of(i).cells;
         !(c.len() == 1 && (c[0].0 == first || c[0].1 >= width))
+            && !(c.len() == 2 && of(i).marked && c[0].0 == first && c[1].0 == first + 1 && c[1].0 + 1 < width)
     };
     let Some(p) = said.iter().position(|&i| names(i)) else { return vec![] };
     let end = said[p..].iter().position(|&i| !names(i)).map_or(said.len(), |k| p + k);
@@ -195,27 +216,126 @@ pub fn head_rows(rows: &[(Rw, Vec<Field>)], horizontals: &[crate::drawing::Rule]
     // or of the dashes of a list
     let in_stub = |i: usize| of(i).cells.iter().any(|c| c.0 == first);
     let label = |i: usize| of(i).cells.iter().any(|c| c.0 == first && c.2.chars().any(unicode::isalnum));
-    let stubbed = said[p..end].iter().position(|&i| in_stub(i)).map(|k| p + k);
+    let stubbed = said[p..said.len().min(end + 1)].iter().position(|&i| in_stub(i)).map(|k| p + k);
     let by_stub: Vec<usize> = match stubbed {
         Some(e) if e > p => {
             let under: Vec<usize> = said[e..].iter().copied().filter(|&i| names(i) || in_stub(i)).collect();
             let labelled = under.iter().filter(|&&i| label(i)).count();
-            if labelled >= 2 && 2 * labelled >= under.len() { said[p..e].to_vec() } else { vec![] }
+            // over the heading of a group: no row of the head is written as most of the values under it are (shape)
+            let values = e == end && said[p..e].iter().any(|&i| {
+                let told = told_of(&of, i, &under, first);
+                2 * told.iter().filter(|(mine, theirs)| 2 * theirs.iter().filter(|t| *t == mine).count() > theirs.len()).count() > told.len()
+            });
+            if labelled >= 2 && 2 * labelled >= under.len() && !values { said[p..e].to_vec() } else { vec![] }
         }
         _ => vec![],
     };
-    let ruled = ruled_rows(rows, horizontals, first);
+    let ruled = ruled_rows(rows, horizontals, first, false);
     let by_look = head_by_look(&said, p, end, &names, &of, first, &ruled);
-    if !by_look.is_empty() && by_stub.len() > by_look.len() { by_stub } else { by_look }
+    // the rows the stub adds end before one text alone where another stands alone under it in the same column, the stub
+    // empty too: »PART I«, and further down »PART II«, are headings of groups
+    let alone = |i: usize| !in_stub(i) && of(i).cells.len() == 1 && !number(&of(i).cells[0].2);
+    let group = |k: usize| alone(by_stub[k]) && said[p + k + 1..].iter().any(|&j| !by_stub.contains(&j) && alone(j) && of(j).cells[0].0 == of(by_stub[k]).cells[0].0);
+    let ends = (by_look.len()..by_stub.len()).find(|&k| group(k)).unwrap_or(by_stub.len());
+    let head = if !by_look.is_empty() && ends > by_look.len() { by_stub[..ends].to_vec() } else { by_look };
+    to_its_rule(head, &said, rows, &of, first, &ruled_rows(rows, horizontals, first, true))
+}
+
+/// The end of a head that is told already, moved to the rule drawn under its last row (head_rows). `head` is what the
+/// rows told without this. An empty head stays empty.
+///
+///   - Rows under it are head rows too, down to a row with a rule under each of its cells right of the stub, two at
+///     least, where none of their cells is written as the numbers under it are (told_of, two numbers at least), and the
+///     row under the rule has no such rule: »Range of Exercise Prices | Number of Shares | ...« under »SARs Outstanding | SARs Exercisable«. A
+///     row with numbers other than years, most of them alone under a cell of the head, is a row of values.
+///   - The rows at the end of the head with one cell each, in one column and left of all the numbers of the table, under
+///     such a rule, stand over none of the numbers. They name rows, and are no head rows: »ASSETS« under »2009 | 2008«.
+fn to_its_rule<'a>(mut head: Vec<usize>, said: &[usize], rows: &[(Rw, Vec<Field>)], of: &dyn Fn(usize) -> &'a Shown, first: usize, ruled: &[usize]) -> Vec<usize> {
+    let Some(&last) = head.last() else { return head };
+    let right = |i: usize| of(i).cells.iter().filter(|c| c.0 > first && c.2.chars().any(unicode::isalnum)).collect::<Vec<_>>();
+    if let Some(k) = head.iter().position(|&i| ruled[i] >= 2) {
+        let numbers = said.iter().filter(|i| !head.contains(i)).flat_map(|&i| {
+            rows[i].0.r().cells.iter().filter(|c| c.has_boxes() && number(&crate::tables::cell_text(c))).map(|c| c.x()).collect::<Vec<_>>()
+        }).fold(f64::INFINITY, f64::min);
+        let group = |i: usize| of(i).cells.len() == 1 && of(i).cells[0].1 == 1 && numbers.is_finite()
+            && rows[i].0.r().cells.iter().filter(|c| c.has_boxes()).all(|c| c.rt() < numbers);
+        if let Some(n) = (k + 1..head.len()).find(|&n| ruled[head[n - 1]] >= 2 && head[n..].iter().all(|&i| group(i))) {
+            head.truncate(n);
+            return head;
+        }
+    }
+    let at = said.iter().position(|&i| i == last).unwrap();
+    for n in at + 1..said.len() {
+        let i = said[n];
+        let under: Vec<usize> = said[n + 1..].to_vec();
+        let told = told_of(of, i, &under, first);
+        let c = right(i);
+        // a number is a name where the numbers under it, two at least, are written otherwise: »12-31-13« over »9,347«
+        let numbers = c.iter().filter(|x| number(&x.2) && !yeared(&x.2)).count();
+        let named = c.iter().filter(|x| number(&x.2) && !yeared(&x.2)).filter(|x| told.iter().any(|(mine, _)| *mine == shape(&x.2))).count();
+        // and where the head over it does not name most of them singly: under »2020 | 2019 | 2018«, one to a column,
+        // »$ 2,444 | $ 2,440 | $ 1,951« are values, under »Incremental Change« over two columns »10% | 25%« are names
+        let own_name = |x: &(usize, usize, String)| head.iter().any(|&h| of(h).cells.iter().any(|y| {
+            y.0 <= x.0 && x.0 < y.0 + y.1 && y.2.chars().any(unicode::isalnum) && c.iter().filter(|z| y.0 <= z.0 && z.0 < y.0 + y.1).count() == 1
+        }));
+        let valued = 2 * c.iter().filter(|x| number(&x.2) && !yeared(&x.2) && own_name(x)).count() > numbers;
+        if c.is_empty() || named < numbers || valued || told.iter().any(|(mine, theirs)| theirs.contains(mine)) {
+            break;
+        }
+        if ruled[i] >= 2 {
+            if under.first().is_some_and(|&j| ruled[j] < 2) && !told.is_empty() {
+                head.extend(&said[at + 1..=n]);
+            }
+            break;
+        }
+    }
+    head
+}
+
+/// How each cell of row i right of the stub that has a letter or a digit is written (shape), with how the numbers of its
+/// column in the rows given are, where they are two at least.
+fn told_of<'a>(of: &dyn Fn(usize) -> &'a Shown, i: usize, under: &[usize], first: usize) -> Vec<(String, Vec<String>)> {
+    of(i).cells.iter().filter(|c| c.0 > first && !shape(&c.2).is_empty()).map(|c| {
+        let theirs: Vec<String> = under.iter().filter_map(|&j| of(j).cells.iter().find(|d| d.0 == c.0 && number(&d.2)).map(|d| shape(&d.2))).collect();
+        (shape(&c.2), theirs)
+    }).filter(|(_, theirs)| theirs.len() >= 2).collect()
+}
+
+/// The cell names a year: one of its words is a year, or years apart from each other (tables::years), alone or with
+/// letters or a mark at it - »2016«, »'000 2024«, »Oct. 30, 2004«, »2022E«, »2017 (a)«, »2014 vs. 2013«.
+fn yeared(t: &str) -> bool {
+    t.split_whitespace().any(|w| crate::tables::years(w.trim_matches(|c: char| !c.is_ascii_digit())))
+}
+
+/// The rows given are a head over the one row of values under them, j (head_rows): the stub is empty over all of them
+/// and holds j's label, most of j's other cells are numbers, two at least, and over each of them stands a cell of the
+/// head. The head's cells are words or years, none written as a value under it is (shape).
+fn over_one_row<'a>(run: &[usize], j: usize, of: &dyn Fn(usize) -> &'a Shown, first: usize) -> bool {
+    let row = &of(j).cells;
+    let values: Vec<_> = row.iter().filter(|c| c.0 > first && c.2.chars().any(unicode::isalnum)).collect();
+    let numbers = values.iter().filter(|c| number(&c.2)).count();
+    let over = |c: &(usize, usize, String), d: &(usize, usize, String)| c.0 <= d.0 && d.0 < c.0 + c.1;
+    row.iter().any(|c| c.0 == first && c.2.chars().any(unicode::isalpha))
+        && numbers >= 2 && 2 * numbers > values.len()
+        && values.iter().all(|d| run.iter().any(|&i| of(i).cells.iter().any(|c| over(c, d))))
+        && run.iter().all(|&i| of(i).cells.iter().all(|c| {
+            c.0 > first && (!number(&c.2) || yeared(&c.2)) && values.iter().all(|d| !over(c, d) || shape(&c.2) != shape(&d.2))
+        }))
 }
 
 /// The head told by how its rows look or by words over numbers (head_rows): the longest run of rows from p, the
 /// first that names columns, up to end.
-fn head_by_look<'a>(said: &[usize], p: usize, end: usize, names: &dyn Fn(usize) -> bool, of: &dyn Fn(usize) -> &'a Shown, first: usize, ruled: &[bool]) -> Vec<usize> {
+fn head_by_look<'a>(said: &[usize], p: usize, end: usize, names: &dyn Fn(usize) -> bool, of: &dyn Fn(usize) -> &'a Shown, first: usize, ruled: &[usize]) -> Vec<usize> {
     for n in (1..=end - p).rev() {
         let run = &said[p..p + n];
         let later: Vec<usize> = said[p + n..].iter().copied().filter(|&i| names(i)).collect();
-        if later.len() < 2 {
+        // two rows under it: under a head that begins with no list's marker, the heading of a group with its marker is
+        // one too
+        let headings = if run.iter().any(|&i| of(i).marked) { 0 } else { said[p + n..].iter().filter(|&&i| !names(i) && of(i).marked && (of(i).cells.len() > 1 || of(i).cells[0].2.trim().contains(' '))).count() };
+        if later.len() + headings < 2 || later.is_empty() {
+            if later.len() == 1 && over_one_row(run, later[0], of, first) {
+                return run.to_vec();
+            }
             continue;
         }
         let all = |f: &dyn Fn(&Shown) -> bool| run.iter().all(|&i| f(of(i)));
@@ -231,31 +351,63 @@ fn head_by_look<'a>(said: &[usize], p: usize, end: usize, names: &dyn Fn(usize) 
             || apart(&|a, b| !one(a.colour, b.colour));
         let right = |i: usize| of(i).cells.iter().filter(|c| c.0 > first && c.2.chars().any(unicode::isalnum)).collect::<Vec<_>>();
         let full: Vec<usize> = later.iter().copied().filter(|&i| right(i).len() >= 2).collect();
-        let words_over_numbers = run.iter().all(|&i| {
+        let worded = |i: usize| {
             let c = right(i);
             !c.is_empty() && c.iter().all(|x| !number(&x.2))
-        }) && full.len() >= 2
+        };
+        let over_numbers = full.len() >= 2
             && full.iter().all(|&i| {
                 let c = right(i);
                 2 * c.iter().filter(|x| number(&x.2)).count() > c.len()
             });
+        let words_over_numbers = over_numbers && run.iter().all(|&i| worded(i));
         // or its rule: drawn under each cell of the run's last row right of the stub (ruled_rows), the first such
         // rule from the top, under no such row of the two under it, the stub empty over that row, and no cell right
         // of the stub written as the values of its column under it are (shape)
         let last = run[run.len() - 1];
         let in_stub = |i: usize| of(i).cells.iter().any(|c| c.0 == first);
+        // one text alone right of the stub: another under it in the same column, and the two head a group of rows each
+        let alone = |i: usize| of(i).cells.len() == 1 && !in_stub(i) && !number(&of(i).cells[0].2);
         let named = |i: usize| {
-            // the numbers of the column under each cell right of the stub that has a letter or a digit
-            let told: Vec<(String, Vec<String>)> = of(i).cells.iter().filter(|c| c.0 > first && !shape(&c.2).is_empty()).map(|c| {
-                let theirs: Vec<String> = later.iter().filter_map(|&j| of(j).cells.iter().find(|d| d.0 == c.0 && number(&d.2)).map(|d| shape(&d.2)))
-                    .collect();
-                (shape(&c.2), theirs)
-            }).filter(|(_, theirs)| theirs.len() >= 2).collect();
+            let told = told_of(of, i, &later, first);
             !told.is_empty() && told.iter().all(|(mine, theirs)| !theirs.contains(mine))
         };
-        let rule_under = ruled[last] && later.iter().take(2).all(|&j| !ruled[j]) && run[..run.len() - 1].iter().all(|&i| !in_stub(i) && !ruled[i])
+        let rule_under = ruled[last] >= 2 && later.iter().take(2).all(|&j| ruled[j] < 2) && run[..run.len() - 1].iter().all(|&i| !in_stub(i) && ruled[i] < 2)
             && run.iter().all(|&i| named(i));
-        if set_apart || words_over_numbers || rule_under {
+        // or the years of its columns: a row of the run whose cells right of the stub name years, two at least, or are
+        // words, over numbers written otherwise, the stub empty over every other row of the run, or that row words
+        // over numbers, under the years two of them at least, and not one a year with a digit in it: one
+        // text across the columns is a row's value, and so are »7 years« and »6 years«
+        let dated = |i: usize| {
+            let c = right(i);
+            c.iter().filter(|x| yeared(&x.2)).count() >= 2 && c.iter().all(|x| yeared(&x.2) || !number(&x.2))
+        };
+        let valued = |i: usize, k: usize| {
+            let (c, years) = (right(i), right(k));
+            c.len() < 2 || c.iter().all(|x| years.iter().any(|y| y.0 == x.0)) && c.iter().any(|x| x.2.chars().any(|d| d.is_ascii_digit()))
+        };
+        let years_over = run.iter().any(|&k| dated(k) && run.iter().all(|&i| i == k || !in_stub(i) || over_numbers && worded(i) && (i < k || !valued(i, k)))) && run.iter().all(|&i| named(i));
+        // or words or years over numbers, column by column: under each cell right of the stub, two values at least, most
+        // of them numbers, and none written as the cell is, the same text again aside (the head repeated further down).
+        // The stub is empty over the numbers, or one row of the run is in the stub: with a rule under it and none under
+        // the two rows below, or words over numbers, and no row of values under a row of years
+        let digit = |t: &str| t.chars().find(|&d| unicode::isalnum(d)).is_some_and(|d| d.is_ascii_digit());
+        let over_values = |c: &(usize, usize, String)| {
+            let under: Vec<&String> = later.iter().flat_map(|&j| of(j).cells.iter().filter(|d| c.0 <= d.0 && d.0 < c.0 + c.1 && d.2.chars().any(unicode::isalnum)).map(|d| &d.2)).collect();
+            under.len() >= 2 && 2 * under.iter().filter(|t| number(t) && !t.trim().ends_with('.')).count() > under.len() && under.iter().all(|t| *t == &c.2 || !number(t) && !digit(&c.2) || shape(t) != shape(&c.2))
+        };
+        let stubs = run.iter().filter(|&&i| in_stub(i)).count();
+        // the last row of the run heads a group: one text alone, a row of values under it, and another text alone further
+        // down in its column
+        let grouped = |next: usize| alone(last) && said.get(next).is_some_and(|&j| in_stub(j) && right(j).iter().any(|c| number(&c.2) && !yeared(&c.2)))
+            && said[next..].iter().any(|&j| alone(j) && of(j).cells[0].0 == of(last).cells[0].0 && of(j).cells[0].2 != of(last).cells[0].2);
+        let by_column = run.iter().all(|&i| !right(i).is_empty() && right(i).iter().all(|c| (!number(&c.2) || yeared(&c.2)) && over_values(c)))
+            && (stubs == 0 || stubs == 1 && run.iter().all(|&i| {
+                !in_stub(i) || (over_numbers && worded(i) && right(i).len() >= 2 || ruled[i] > 0 && later.iter().take(2).all(|&j| ruled[j] == 0))
+                    && !(run.iter().any(|&k| k < i && right(k).iter().all(|c| yeared(&c.2))) && right(i).iter().any(|c| !yeared(&c.2) && digit(&c.2)))
+            }))
+            && !grouped(p + n);
+        if set_apart || words_over_numbers || rule_under || years_over || by_column {
             return run.to_vec();
         }
     }
@@ -453,7 +605,9 @@ pub fn shown(body: &[crate::writer::Item], visual: bool, box_: (i64, i64, i64, i
 ///     begins no higher - is a paragraph, a list or a code block of SOME letters, set no smaller than the size most of
 ///     the document's letters are set in, and it is set apart from that text: LARGER, or in capitals, or - not set
 ///     smaller than SMALLER of it - all bold or all underlined, where that text is not (all: nine in ten of its letters
-///     and digits). It stands alone: no section in its look (size, weight, slant, ink) begins beside it on its first
+///     and digits). A line that is neither bold, underlined nor in capitals is LARGER than the running text of the
+///     document too: a plain paragraph in the size of the text is no head over a table's title or a note set smaller.
+///     It stands alone: no section in its look (size, weight, slant, ink) begins beside it on its first
 ///     line - a row of cells, of names, of labels - unless each of them heads running text of its own, a paragraph of
 ///     more than SHORT lines or a list, and stands over it as a whole (over_whole): the heads of a folder's columns,
 ///     where a row of names over their addresses heads none, nor do the two ends of a running head over a page's two
@@ -651,7 +805,7 @@ pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>]) -> Vec
         let Some(s) = pages[p][i].as_ref().filter(|s| short(s)) else { return false };
         let Some(t) = under(p, i, false).map(|j| sect(p, j)) else { return false };
         [TEXT, LIST, PRE].contains(&t.kind) && t.alpha >= SOME && !(t.size > 0.0 && body > 0.0 && t.size < body)
-            && apart(s, t) && !aired(&s.text) && !repeats(p, i, false) && !item(p, i) && !linked(s)
+            && apart(s, t) && (weighty(s) || prose <= 0.0 || s.size >= LARGER * prose) && !aired(&s.text) && !repeats(p, i, false) && !item(p, i) && !linked(s)
     };
     let style = |s: &Sect| (half(s.size), s.looks, ink(s.colour), wholly(s.bold, s), caps(s));
     // the styles the document sets a head over text in down a page, under the page's head
@@ -1076,20 +1230,22 @@ fn aired(t: &str) -> bool {
     parts.len() > 1 && !(parts.len() == 2 && numbering(parts[0]))
 }
 
-/// The rows with a rule under them (head_rows): a rule from its left to its right under each cell of the row that
-/// holds text right of the stub, two of them at least, between the row's lowest baseline and the top of the next.
-fn ruled_rows(rows: &[(Rw, Vec<Field>)], horizontals: &[crate::drawing::Rule], first: usize) -> Vec<bool> {
+/// How many cells right of the stub each row has a rule under (head_rows), 0 where one of its cells there has none: a
+/// rule from the cell's left to its right, between the row's lowest baseline and the top of the next row - or, where
+/// close is asked for, half a line height over its baseline: where lines are set close, the rule stands lower than the
+/// top of the line under it.
+fn ruled_rows(rows: &[(Rw, Vec<Field>)], horizontals: &[crate::drawing::Rule], first: usize, close: bool) -> Vec<usize> {
     let mut by_y: Vec<crate::drawing::Rule> = horizontals.to_vec();
     by_y.sort_by(|p, q| p.partial_cmp(q).unwrap_or(std::cmp::Ordering::Equal));
     let texts = |k: usize| -> Vec<crate::blocks::Blk> {
         rows[k].0.r().cells.iter().filter(|c| c.has_boxes() && !crate::tables::cell_text(c).trim().is_empty()).cloned().collect()
     };
     (0..rows.len()).map(|k| {
-        if k + 1 >= rows.len() { return false; }
+        if k + 1 >= rows.len() { return 0; }
         let (a, b) = (texts(k), texts(k + 1));
-        if a.is_empty() || b.is_empty() { return false; }
+        if a.is_empty() || b.is_empty() { return 0; }
         let lo = a.iter().flat_map(|c| c.r().boxes.iter().map(|x| x.baseline()).collect::<Vec<_>>()).fold(f64::INFINITY, f64::min);
-        let hi = b.iter().flat_map(|c| c.r().boxes.iter().map(|x| x.top()).collect::<Vec<_>>()).fold(f64::NEG_INFINITY, f64::max);
+        let hi = b.iter().flat_map(|c| c.r().boxes.iter().map(|x| if close { x.baseline() + x.lh() / 2.0 } else { x.top() }).collect::<Vec<_>>()).fold(f64::NEG_INFINITY, f64::max);
         let ys: Vec<f64> = horizontals.iter().filter(|r| hi < r.0 && r.0 < lo).map(|r| r.0).collect();
         let stub_x: Option<f64> = {
             let f = &rows[k].1;
@@ -1098,24 +1254,30 @@ fn ruled_rows(rows: &[(Rw, Vec<Field>)], horizontals: &[crate::drawing::Rule], f
             } else { None }
         };
         let right: Vec<&crate::blocks::Blk> = a.iter().filter(|c| stub_x.is_none_or(|x| c.x() > x)).collect();
-        right.len() >= 2 && right.iter().all(|c| {
+        let under = right.iter().all(|c| {
             let lh = c.r().boxes.iter().map(|b| b.lh()).fold(0.0, f64::max);
             ys.iter().any(|&y| crate::regions::rule_across(y, c.x(), c.rt(), lh, &by_y).is_some())
-        })
+        });
+        if under { right.len() } else { 0 }
     }).collect()
 }
 
 /// How a cell's text is written (head_rows): each digit a »9«, each run of letters one »a«, its separators, decimal
 /// marks and percent signs as they stand, without spaces, currency signs, brackets and signs - and in a number
 /// written with a separator or a decimal mark each run of digits one »9«: »$174,874«, »(283,491)« and »$10,188,331«
-/// are »9,9« and »9,9,9«, »86.56« is »9.9«, »56 %« is »99%«, »2012« is »9999«, »524« is »999«, »Fair Value« »aa«;
+/// are »9,9« and »9,9,9« - a space between two digits is a separator too, »5 162« is »9,9« -, »86.56« is »9.9«, »56 %« is »99%«, »2012« is »9999«, »524« is »999«, »Fair Value« »aa«;
 /// a cell without a letter or a digit, a dash for nothing or a sign alone, is empty.
 fn shape(t: &str) -> String {
     if !t.chars().any(unicode::isalnum) {
         return String::new();
     }
     let mut out = String::new();
-    for c in t.chars() {
+    let all: Vec<char> = t.trim().chars().collect();
+    for (n, &c) in all.iter().enumerate() {
+        if c.is_whitespace() && n > 0 && all[n - 1].is_numeric() && all.get(n + 1).is_some_and(|d| d.is_numeric()) {
+            out.push(',');
+            continue;
+        }
         if c.is_whitespace() || unicode::category(c) == "Sc" || "()[]+-−–—".contains(c) {
             continue;
         }
