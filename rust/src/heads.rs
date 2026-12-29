@@ -303,7 +303,7 @@ fn told_of<'a>(of: &dyn Fn(usize) -> &'a Shown, i: usize, under: &[usize], first
 
 /// The cell names a year: one of its words is a year, or years apart from each other (tables::years), alone or with
 /// letters or a mark at it - »2016«, »'000 2024«, »Oct. 30, 2004«, »2022E«, »2017 (a)«, »2014 vs. 2013«.
-fn yeared(t: &str) -> bool {
+pub fn yeared(t: &str) -> bool {
     t.split_whitespace().any(|w| crate::tables::years(w.trim_matches(|c: char| !c.is_ascii_digit())))
 }
 
@@ -437,10 +437,15 @@ pub struct Sect {
     pub linked: usize,
     /// its letters and digits the file's own structure tree has under a heading (RawWord.tagged)
     pub tagged: usize,
+    /// the level most of these have there, 0 where the tree gives none (tags::heading_content)
+    pub level: u8,
     /// the largest size a word of its that has a letter is set in: a line of capitals set small with their first
     /// letters full size is as large as those, not as most of its letters (size)
     pub top: f64,
     pub size: f64,
+    /// the size its letters are drawn in, not rounded to half a point: the mean over the letters whose size rounds to
+    /// `size`, or to `top` where that is larger and the section is in capitals. 8.7 and 8.8 points are one size, though they round to 8.5 and 9
+    pub drawn: f64,
     pub looks: i64,
     pub colour: (u32, u32, u32),
     pub text: String,
@@ -455,6 +460,11 @@ pub struct Sect {
     /// its lines run up or down the page set straight, turned a quarter either way: one of them is as high as the
     /// section is wide (line_height)
     pub across: bool,
+    /// the glyphs without a character (U+FFFD) of a paragraph that cannot be read: it is a region (VISUAL), but text
+    /// stands there, and a title over it is a head over text
+    pub unread: usize,
+    /// whether the lines of a paragraph of two lines or a few more are centred on each other (lines_centred)
+    pub centred: Option<bool>,
 }
 
 /// The height of one of the section's lines: its height over its lines, or, where its lines run up or down the page,
@@ -478,13 +488,13 @@ pub const IMAGE: u8 = 6;
 pub const SHORT: usize = 3;
 /// It is set larger than the text it heads by LARGER at least, and where it is no larger, it is told by its weight
 /// or its line only if it is not set smaller than SMALLER of that text.
-const LARGER: f64 = 1.05;
+pub const LARGER: f64 = 1.05;
 const SMALLER: f64 = 0.9;
 /// The text it heads has this many letters at least.
 const SOME: usize = 10;
 /// The same height on two pages: within this much of the grid's 1000.
 pub const SAME_HEIGHT: i64 = 25;
-/// The ranks a heading's style can have, as HTML has six levels of headings: a style further down has the last.
+/// The levels a heading can have, as HTML has six: a heading further down has the last.
 const RANKS: usize = 6;
 
 impl crate::apart::Wire for Sect {
@@ -494,14 +504,17 @@ impl crate::apart::Wire for Sect {
         (self.lines, self.said, self.alpha, self.upper).put(out);
         (self.lower, self.bold, self.underlined, self.italic).put(out);
         (self.size, self.looks, self.colour).put(out);
+        self.drawn.put(out);
         self.text.put(out);
         self.running.put(out);
         self.mirror.put(out);
         self.headed.put(out);
         self.linked.put(out);
-        self.tagged.put(out);
+        (self.tagged, self.level).put(out);
         self.top.put(out);
         self.across.put(out);
+        self.unread.put(out);
+        self.centred.map_or(0u8, |c| 1 + c as u8).put(out);
         (match self.own { None => 0u8, Some(Edge::Header) => 1, Some(Edge::Footer) => 2 }).put(out);
     }
     fn get(input: &mut &[u8]) -> Self {
@@ -510,14 +523,18 @@ impl crate::apart::Wire for Sect {
         let (lines, said, alpha, upper) = <(usize, usize, usize, usize)>::get(input);
         let (lower, bold, underlined, italic) = <(usize, usize, usize, usize)>::get(input);
         let (size, looks, colour) = <(f64, i64, (u32, u32, u32))>::get(input);
+        let drawn = f64::get(input);
         let text = String::get(input);
         let (running, mirror) = (bool::get(input), bool::get(input));
         let headed = bool::get(input);
-        let (linked, tagged) = (usize::get(input), usize::get(input));
+        let linked = usize::get(input);
+        let (tagged, level) = <(usize, u8)>::get(input);
         let top = f64::get(input);
         let across = bool::get(input);
+        let unread = usize::get(input);
+        let centred = u8::get(input).checked_sub(1).map(|c| c == 1);
         let own = match u8::get(input) { 1 => Some(Edge::Header), 2 => Some(Edge::Footer), _ => None };
-        Sect { kind, box_, lines, said, alpha, upper, lower, bold, underlined, italic, size, looks, colour, text, running, own, mirror, headed, linked, tagged, top, across }
+        Sect { kind, box_, lines, said, alpha, upper, lower, bold, underlined, italic, size, drawn, looks, colour, text, running, own, mirror, headed, linked, tagged, level, top, across, unread, centred }
     }
 }
 
@@ -544,6 +561,8 @@ pub fn shown(body: &[crate::writer::Item], visual: bool, box_: (i64, i64, i64, i
     let mut s = Sect { kind, box_, lines: strs, headed, across, ..Default::default() };
     type Key = (String, Option<crate::records::F>, i64, Option<(u32, u32, u32)>);
     let mut styles: IndexMap<Key, i64> = IndexMap::default();
+    let mut levels: IndexMap<u8, usize> = IndexMap::default();
+    let mut drawn: Vec<(f64, i64)> = vec![];
     for x in boxes {
         for w in &x.r().words {
             let w = w.r();
@@ -562,11 +581,19 @@ pub fn shown(body: &[crate::writer::Item], visual: bool, box_: (i64, i64, i64, i
                     s.top = s.top.max(k.1.map_or(0.0, |f| f.0));
                 }
             }
+            for (z, n) in raw.style.iter().filter_map(|style| style.get("font-size")).flatten() {
+                if let Value::Float(z) = z {
+                    drawn.push((z.0, *n));
+                }
+            }
             for (t, bits, target) in raw.inline.iter().flatten() {
                 for c in t.chars().filter(|c| unicode::isalnum(*c)) {
                     s.said += 1;
                     s.linked += target.is_some() as usize;
-                    s.tagged += (raw.tagged == Some(true)) as usize;
+                    s.tagged += raw.tagged.is_some() as usize;
+                    if let Some(level) = raw.tagged {
+                        *levels.entry(level).or_default() += 1;
+                    }
                     s.alpha += unicode::isalpha(c) as usize;
                     s.upper += c.is_uppercase() as usize;
                     s.lower += c.is_lowercase() as usize;
@@ -577,29 +604,76 @@ pub fn shown(body: &[crate::writer::Item], visual: bool, box_: (i64, i64, i64, i
             }
         }
     }
+    s.level = crate::py::max_by_key(levels.iter(), |(_, n)| **n).map_or(0, |(level, _)| *level);
+    let paragraph = strs > 0 && !body.iter().any(|x| matches!(x, Item::Cells(_) | Item::Items(_) | Item::Code(_)));
+    if visual && paragraph {
+        s.unread = boxes.iter().flat_map(|x| x.r().words.clone()).map(|w| w.r().text.chars().filter(|&c| c == '\u{fffd}').count()).sum();
+    }
     // the style most of its letters are set in, as its class says it (font_of)
     if let Some(((_, size, looks, colour), _)) = crate::py::max_by_key(styles.iter(), |(_, n)| **n) {
         s.size = size.map_or(0.0, |f| f.0);
         s.looks = *looks;
         s.colour = colour.unwrap_or((0, 0, 0));
     }
+    let rounded = if s.upper > 0 && s.lower == 0 { s.top.max(s.size) } else { s.size };
+    drawn.retain(|(z, _)| crate::words::half_point(Some(*z)) == Some(rounded));
+    let letters: i64 = drawn.iter().map(|(_, n)| n).sum();
+    s.drawn = if letters > 0 { drawn.iter().map(|(z, n)| z * *n as f64).sum::<f64>() / letters as f64 } else { rounded };
     if kind == TEXT && strs <= SHORT {
         s.text = body.iter().filter_map(|x| if let Item::Str(t) = x { Some(plain(t)) } else { None }).collect::<Vec<_>>().join("\n");
+        s.centred = if across { None } else { lines_centred(boxes) };
     }
     s
 }
 
-/// The headings among a document's sections, each with its rank among the styles the document's headings are set in - 1
-/// the largest size, a bold one before one of its size that is not, RANKS at most: for every page, for every section,
-/// the rank or None (headings are to be told as well as they can be, from a style that stands out by its size, a colour
-/// at most as one thing more; then it is decided whether the mark is good enough for <h1> to <h6>, or stays an
-/// attribute).
+/// Whether the lines of these boxes are centred on each other: Some(true) where they have the same middle and begin at
+/// different places, Some(false) where they begin or end at the same place and the other ends differ. None: a single
+/// line, lines of one length, or lines placed in another way.
+fn lines_centred(boxes: &[crate::layout::Bx]) -> Option<bool> {
+    // each line's place down the page, its two ends and its height
+    let mut lines: Vec<(f64, f64, f64, f64)> = vec![];
+    for b in boxes {
+        for w in b.r().words.iter().map(|w| w.r()).filter(|w| !w.text.trim().is_empty()) {
+            match lines.iter_mut().find(|l| (l.0 - w.y).abs() < l.3.max(w.lh) / 2.0) {
+                Some(l) => *l = (l.0, l.1.min(w.x), l.2.max(w.r), l.3.max(w.lh)),
+                None => lines.push((w.y, w.x, w.r, w.lh)),
+            }
+        }
+    }
+    if lines.len() < 2 {
+        return None;
+    }
+    let height = lines.iter().map(|l| l.3).fold(0.0, f64::max);
+    // how far apart the lines are, measured at the coordinate this returns for each
+    let spread = |at: fn(&(f64, f64, f64, f64)) -> f64| {
+        let (low, high) = lines.iter().map(at).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)));
+        high - low
+    };
+    let (begin, middle, end) = (spread(|l| l.1), spread(|l| (l.1 + l.2) / 2.0), spread(|l| l.2));
+    let same = height / 4.0;
+    if middle <= same && begin > height {
+        Some(true)
+    } else if begin.min(end) <= same && begin.max(end) > height {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// The headings among a document's sections, each with its level in the document, from 1, the highest, to RANKS
+/// (levels::levels): for every page, for every section, the level or None.
 ///
 /// A heading is a short paragraph (SHORT lines at most) set apart from the document's text, that stands over what it
 /// heads, and that is told by where it stands more than by how it looks - the looks alone are as often a cell, a
-/// running head, a label or a caption. Its first line has no air in it but after a number before its title, and it is
-/// one of four (a mark must hold, and what a document shows as a whole - what its pages repeat - tells more than the
-/// one section under a line):
+/// running head, a label or a caption. Its first line has no tab in it, except after a number, or a word and a
+/// number, before its title (aired), and it is one of four (a mark must hold, and what a document shows as a whole -
+/// what its pages repeat - tells more than the one section under a line):
+///
+/// The document's text is that of its paragraphs. Where the document has no running text - no paragraph of more than
+/// SHORT lines, no list, no code block - its paragraphs and tables are measured together too, and that size is used
+/// where it is smaller: the paragraphs of a page of tables may be little more than its titles, and the titles would be
+/// measured against themselves. A head over text must then be LARGER than that size, bold or not: bold text in the size
+/// of the tables may be a label, an option or a word such as »Note:«.
 ///
 ///   - A head over text. The section under it - the next one in the reading order that shares some of its width and
 ///     begins no higher - is a paragraph, a list or a code block of SOME letters, set no smaller than the size most of
@@ -690,8 +764,8 @@ pub fn shown(body: &[crate::writer::Item], visual: bool, box_: (i64, i64, i64, i
 /// its page, 938 were headings and 120 none; over a table with a head row of its own 546 and 21, over one without 334
 /// and 86 - the table's own row labels. Ranked by size, weight, capitals, underline and slant, 112 of 118 pairs of
 /// marked headings of two levels in one document stood in the right order; by size and weight alone a document has few
-/// ranks. A level told by its numbering alone is not read.
-pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>]) -> Vec<Vec<Option<usize>>> {
+/// ranks, so the levels are found from more than these (levels).
+pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>], outline: &[crate::outline::Entry]) -> Vec<Vec<Option<usize>>> {
     let grey = |c: (u32, u32, u32)| c.0.max(c.1).max(c.2) - c.0.min(c.1).min(c.2) <= 5;
     let ink = |c: (u32, u32, u32)| if grey(c) { None } else { Some(c) };
     let wholly = |n: usize, s: &Sect| s.said > 0 && 10 * n >= 9 * s.said;
@@ -699,11 +773,14 @@ pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>]) -> Vec
     let half = |z: f64| (2.0 * z).round() as i64;
     let sect = |p: usize, i: usize| pages[p][i].as_ref().unwrap();
     // the size most of the document's letters are set in
-    let mut sizes: IndexMap<(i64, i64), usize> = IndexMap::default();
-    for s in pages.iter().flatten().flatten().filter(|s| s.kind == TEXT && s.size > 0.0) {
-        *sizes.entry((half(s.size), s.looks)).or_default() += s.said;
-    }
-    let body = crate::py::max_by_key(sizes.iter(), |(_, n)| **n).map_or(0.0, |((z, _), _)| *z as f64 / 2.0);
+    let most = |kinds: &[u8]| -> f64 {
+        let mut sizes: IndexMap<(i64, i64), usize> = IndexMap::default();
+        for s in pages.iter().flatten().flatten().filter(|s| kinds.contains(&s.kind) && s.size > 0.0) {
+            *sizes.entry((half(s.size), s.looks)).or_default() += s.said;
+        }
+        crate::py::max_by_key(sizes.iter(), |(_, n)| **n).map_or(0.0, |((z, _), _)| *z as f64 / 2.0)
+    };
+    let paragraphs = most(&[TEXT]);
     // running text: a paragraph of more than SHORT lines, a list, a code block; and the size most of the document's
     // running text is set in
     let runs_on = |t: &Sect| t.kind == LIST || t.kind == PRE || t.kind == TEXT && t.lines > SHORT;
@@ -712,6 +789,11 @@ pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>]) -> Vec
         *running_sizes.entry(half(s.size)).or_default() += s.said;
     }
     let prose = crate::py::max_by_key(running_sizes.iter(), |(_, n)| **n).map_or(0.0, |(z, _)| *z as f64 / 2.0);
+    // the paragraphs of a document without running text may be little more than its titles, and a title would be measured
+    // against itself: paragraphs and tables are measured together, and that size is used where it is smaller
+    let with_tables = if prose <= 0.0 { most(&[TEXT, TABLE]) } else { paragraphs };
+    let by_tables = with_tables < paragraphs;
+    let body = if by_tables { with_tables } else { paragraphs };
     // where a short paragraph's text stands, page by page
     let mut places: crate::maps::HashMap<String, Vec<(usize, usize)>> = Default::default();
     for (p, secs) in pages.iter().enumerate() {
@@ -804,8 +886,11 @@ pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>]) -> Vec
     let heads = |p: usize, i: usize| -> bool {
         let Some(s) = pages[p][i].as_ref().filter(|s| short(s)) else { return false };
         let Some(t) = under(p, i, false).map(|j| sect(p, j)) else { return false };
-        [TEXT, LIST, PRE].contains(&t.kind) && t.alpha >= SOME && !(t.size > 0.0 && body > 0.0 && t.size < body)
-            && apart(s, t) && (weighty(s) || prose <= 0.0 || s.size >= LARGER * prose) && !aired(&s.text) && !repeats(p, i, false) && !item(p, i) && !linked(s)
+        // measured against that smaller size, its weight alone is not enough: it is set larger too
+        let set_apart = if by_tables { weighty(s) && s.size >= LARGER * body || s.size >= LARGER * paragraphs } else { weighty(s) || s.size >= LARGER * prose };
+        // text, or a paragraph of text that cannot be read
+        ([TEXT, LIST, PRE].contains(&t.kind) && t.alpha >= SOME || t.unread >= SOME) && !(t.size > 0.0 && body > 0.0 && t.size < body)
+            && apart(s, t) && set_apart && !aired(&s.text) && !repeats(p, i, false) && !item(p, i) && !linked(s)
     };
     let style = |s: &Sect| (half(s.size), s.looks, ink(s.colour), wholly(s.bold, s), caps(s));
     // the styles the document sets a head over text in down a page, under the page's head
@@ -958,12 +1043,10 @@ pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>]) -> Vec
         s.running && found.iter().any(|&(q, j, l)| q == p && l < k && pages[q][j].as_ref().unwrap().box_.1 >= s.box_.3)
     }).collect();
     let found: Vec<(usize, usize, (i64, bool))> = found.into_iter().zip(outranked).filter(|(_, o)| !o).map(|(f, _)| f).collect();
-    let mut styles: Vec<_> = found.iter().map(|f| f.2).collect();
-    styles.sort();
-    styles.dedup();
+    let found: Vec<(usize, usize)> = found.into_iter().map(|(p, i, _)| (p, i)).collect();
     let mut out: Vec<Vec<Option<usize>>> = pages.iter().map(|secs| vec![None; secs.len()]).collect();
-    for (p, i, k) in found {
-        out[p][i] = Some((1 + styles.iter().position(|x| *x == k).unwrap()).min(RANKS));
+    for (&(p, i), level) in found.iter().zip(crate::levels::levels(pages, &found, outline)) {
+        out[p][i] = Some(level.min(RANKS));
     }
     out
 }
@@ -986,12 +1069,12 @@ pub fn note(text: &str) -> bool {
 
 /// What each section of a PDF is taken to be (print::Mark), told from what the sections show (Sect) over the whole
 /// document, before it is printed: the page's running heads and footers (margins), and of the rest the headings with
-/// their ranks (headings). For every page, for every section, its Mark or None.
-pub fn marks(pages: &[crate::print::Page]) -> Vec<Vec<Option<crate::print::Mark>>> {
+/// their levels (headings), for which the PDF's outline is one source. For every page, for every section, its Mark or None.
+pub fn marks(pages: &[crate::print::Page], outline: &[crate::outline::Entry]) -> Vec<Vec<Option<crate::print::Mark>>> {
     use crate::print::Mark;
     let shown: Vec<Vec<Option<Sect>>> = pages.iter().map(|p| p.sections.iter().map(|s| s.2.clone()).collect()).collect();
     let edges = margins(&shown);
-    let heads = headings(&shown, &edges);
+    let heads = headings(&shown, &edges, outline);
     edges.iter().zip(&heads).map(|(es, hs)| es.iter().zip(hs).map(|(e, h)| match (e, h) {
         (Some(Edge::Header), _) => Some(Mark::Header),
         (Some(Edge::Footer), _) => Some(Mark::Footer),
@@ -1217,9 +1300,13 @@ fn unnumbered(t: &str) -> String {
     parts.join(" ").split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
-/// The text's first line has air in it - parts set further apart than a space - other than after a number that stands
-/// before its title (»3.2	Traces«, »(a)« is none), a section's sign too (»§7.	Regnskab« among »§6. Foreningens midler«
-/// and »§9. Foreningens opløsning« set with a space).
+/// Whether the first line of the text has a tab in it that does not separate a number from a title. A line with such a
+/// tab is not a heading. These are a number and a title:
+///
+/// - "3.2<tab>Traces", "(2)<tab>Exhibits", "§7.<tab>Regnskab": a number in digits or the Roman numerals I, V and X, with
+///   or without brackets or a section sign. "(a)" is not such a number.
+/// - "Item 1B.<tab>Unresolved Staff Comments", "Appendix A<tab>Definitions": a word followed by a number or a letter,
+///   and a title (tables::numbered_heading).
 fn aired(t: &str) -> bool {
     let first = t.split('\n').next().unwrap_or("");
     let parts: Vec<&str> = first.split('\t').filter(|x| !x.trim().is_empty()).collect();
@@ -1227,7 +1314,8 @@ fn aired(t: &str) -> bool {
         let x = x.trim().trim_start_matches('(').trim_start_matches('§').trim_start();
         !x.is_empty() && x.chars().all(|c| c.is_ascii_digit() || "IVXivx.)".contains(c)) && x.chars().any(|c| c.is_ascii_digit() || "IVXivx".contains(c))
     };
-    parts.len() > 1 && !(parts.len() == 2 && numbering(parts[0]))
+    let words = |x: &str| x.split_whitespace().map(String::from).collect::<Vec<_>>();
+    parts.len() > 1 && !(parts.len() == 2 && (numbering(parts[0]) || crate::tables::numbered_heading(&words(parts[0]), &words(parts[1]))))
 }
 
 /// How many cells right of the stub each row has a rule under (head_rows), 0 where one of its cells there has none: a
@@ -1262,11 +1350,16 @@ fn ruled_rows(rows: &[(Rw, Vec<Field>)], horizontals: &[crate::drawing::Rule], f
     }).collect()
 }
 
-/// How a cell's text is written (head_rows): each digit a »9«, each run of letters one »a«, its separators, decimal
-/// marks and percent signs as they stand, without spaces, currency signs, brackets and signs - and in a number
-/// written with a separator or a decimal mark each run of digits one »9«: »$174,874«, »(283,491)« and »$10,188,331«
-/// are »9,9« and »9,9,9« - a space between two digits is a separator too, »5 162« is »9,9« -, »86.56« is »9.9«, »56 %« is »99%«, »2012« is »9999«, »524« is »999«, »Fair Value« »aa«;
-/// a cell without a letter or a digit, a dash for nothing or a sign alone, is empty.
+/// The pattern of a cell's text (head_rows): a »9« for each digit, one »a« for each run of letters, and the separators,
+/// decimal marks and percent signs as they are. Spaces, currency symbols, brackets, plus signs, minus signs and dashes
+/// are left out, and so are the letters directly before a currency symbol followed by a digit: »Cdn$ 13,315« is »9,9«.
+/// In a pattern with a comma or a period each run of digits is one »9«, and a space between two digits is written as a
+/// comma:
+///
+/// - »$174,874«, »(283,491)« and »5 162« are »9,9«, »$10,188,331« is »9,9,9« and »86.56« is »9.9«
+/// - »56 %« is »99%«, »2012« is »9999«, »524« is »999« and »Fair Value« is »a«
+///
+/// The pattern of a cell without a letter or a digit, such as a dash, is empty.
 fn shape(t: &str) -> String {
     if !t.chars().any(unicode::isalnum) {
         return String::new();
@@ -1277,6 +1370,9 @@ fn shape(t: &str) -> String {
         if c.is_whitespace() && n > 0 && all[n - 1].is_numeric() && all.get(n + 1).is_some_and(|d| d.is_numeric()) {
             out.push(',');
             continue;
+        }
+        if unicode::category(c) == "Sc" && n > 0 && all[n - 1].is_alphabetic() && all[n + 1..].iter().find(|d| !d.is_whitespace()).is_some_and(|d| d.is_numeric()) {
+            out.pop();
         }
         if c.is_whitespace() || unicode::category(c) == "Sc" || "()[]+-−–—".contains(c) {
             continue;

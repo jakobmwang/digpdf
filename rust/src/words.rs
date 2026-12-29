@@ -697,7 +697,7 @@ pub fn word(p: &[G], k: usize, tag: Option<&str>, rot: f64, rd: &WordRead) -> W 
             fs.first().copied().flatten().filter(|_| fs.iter().all(|f| *f == fs[0]))
         },
         // under a heading of the file's structure tree where all its glyphs that are no space are
-        tagged: (ps.iter().any(|w| !space(w)) && ps.iter().filter(|w| !space(w)).all(|w| yes(w.tagged))).then_some(true),
+        tagged: ps.iter().find(|w| !space(w)).and_then(|w| w.tagged).filter(|_| ps.iter().filter(|w| !space(w)).all(|w| w.tagged.is_some())),
         shown: if ps.iter().any(|w| w.shown.is_some()) {
             Some(ps.iter().map(|w| w.shown.clone().unwrap_or_else(|| w.ch().to_string())).collect())
         } else {
@@ -1150,11 +1150,17 @@ pub fn half_point(size: Option<f64>) -> Option<f64> {
 /// Missing measurements have no votes; None under background-color means measured absence of a fill. Decorations are
 /// measured on the words after the characters have been counted (word_decorations); fills are not measured. Capitals count
 /// only cased letters.
+///
+/// In a word that cannot be read, of two glyphs or more and at least half of them without a character (as in
+/// garbled::mark_garbled), these glyphs count too, as they have a font, a size and a weight: a title in one font and the
+/// paragraph under it in another are two texts, also where the second font has no map from its glyphs to characters.
 pub fn word_style(chars: &[G]) -> Style {
+    const UNKNOWN: &str = "\u{fffd}";
     let mut out: Style = IndexMap::default();
+    let unread = chars.len() > 1 && 2 * chars.iter().filter(|c| c.r().ch() == UNKNOWN).count() >= chars.len();
     for c in chars {
         let c = c.r();
-        if !unicode::str_isalnum(c.ch()) {
+        if !unicode::str_isalnum(c.ch()) && !(unread && c.ch() == UNKNOWN) {
             continue;
         }
         let size = c.size.unwrap();

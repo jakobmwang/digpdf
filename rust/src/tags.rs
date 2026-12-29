@@ -1,11 +1,11 @@
 //! What the file says of its own structure - its tags - where it declares itself tagged: pdfium reads the structure
 //! tree only of a file whose catalog says so (/MarkInfo /Marked true). A tag is the writer's word, not the page's: a
 //! witness the reading may hear beside what the page shows, never in its place.
-use crate::maps::HashSet;
+use crate::maps::HashMap;
 use crate::pdfium::Page;
 use crate::pdfium_sys as R;
 
-/// The types of a heading in a structure tree: H, and H1 to H6 by their level.
+/// The types of a heading in a structure tree, each at the index of its level: H has none, and is 0.
 const HEADINGS: [&str; 7] = ["H", "H1", "H2", "H3", "H4", "H5", "H6"];
 /// How deep a structure tree is followed: a tree that leads back into itself ends there.
 const DEPTH: usize = 64;
@@ -23,21 +23,22 @@ fn type_of(e: R::FPDF_STRUCTELEMENT) -> String {
 
 /// The page's marked content that stands under a heading of the file's structure tree, by its ids (MCID): the
 /// content of each element of a heading's type and of the elements under it (a »Span«, a »Link« in a heading), as
-/// far as it lies on this page. Empty where the file has no tree, does not declare itself tagged, or tags no
-/// heading on the page.
-pub fn heading_content(page: &Page) -> HashSet<i32> {
-    let mut out: HashSet<i32> = HashSet::default();
+/// far as it lies on this page, each with the level of the heading (HEADINGS). Empty where the file has no tree, does
+/// not declare itself tagged, or tags no heading on the page.
+pub fn heading_content(page: &Page) -> HashMap<i32, u8> {
+    let mut out: HashMap<i32, u8> = HashMap::default();
     let tree = unsafe { R::FPDF_StructTree_GetForPage(page.raw) };
     if tree.is_null() {
         return out;
     }
-    fn walk(e: R::FPDF_STRUCTELEMENT, heading: bool, depth: usize, out: &mut HashSet<i32>) {
-        let heading = heading || HEADINGS.contains(&type_of(e).as_str());
+    fn walk(e: R::FPDF_STRUCTELEMENT, heading: Option<u8>, depth: usize, out: &mut HashMap<i32, u8>) {
+        let kind = type_of(e);
+        let heading = HEADINGS.iter().position(|h| *h == kind).map(|n| n as u8).or(heading);
         for k in 0..unsafe { R::FPDF_StructElement_CountChildren(e) }.max(0) {
-            if heading {
+            if let Some(level) = heading {
                 let id = unsafe { R::FPDF_StructElement_GetChildMarkedContentID(e, k) };
                 if id >= 0 {
-                    out.insert(id);
+                    out.insert(id, level);
                 }
             }
             let child = unsafe { R::FPDF_StructElement_GetChildAtIndex(e, k) };
@@ -49,7 +50,7 @@ pub fn heading_content(page: &Page) -> HashSet<i32> {
     for k in 0..unsafe { R::FPDF_StructTree_CountChildren(tree) }.max(0) {
         let child = unsafe { R::FPDF_StructTree_GetChildAtIndex(tree, k) };
         if !child.is_null() {
-            walk(child, false, 0, &mut out);
+            walk(child, None, 0, &mut out);
         }
     }
     unsafe { R::FPDF_StructTree_Close(tree) };

@@ -160,7 +160,7 @@ pub extern "C" fn digpdf_document(pages: *const u8, len: usize) -> *mut u8 {
         let notes = said.join("\0");
         let mut b = (notes.len() as u32).to_le_bytes().to_vec();
         b.extend_from_slice(notes.as_bytes());
-        b.extend_from_slice(document(&o.head, &read, &crate::heads::marks(&read)).as_bytes());
+        b.extend_from_slice(document(&o.head, &read, &crate::heads::marks(&read, &o.head.outline)).as_bytes());
         out(&b, false)
     })
 }

@@ -930,6 +930,31 @@ pub fn text_stripes(lines: &[Ln], incidental: &HashSet<u64>) {
     }
 }
 
+/// The gap is wide air between two values, and so is a gap over or under it that its stripe goes through. The two are
+/// taken for the air between two columns of values, whether they are aligned or not: a row with currency signs and a row
+/// with percents are not, »$149,101  $121,761« over »10.9%  10.1%«. A value here is a word with a digit, or one of
+/// currency signs and dashes only.
+fn value_columns(lines: &[Ln], i: usize, g: &Gp) -> bool {
+    let value = |w: &Word| has_digits(w) || !w.text.is_empty() && w.text.chars().all(|c| unicode::category(c) == "Sc" || DASHES.contains(c));
+    let values = |x: &Gp| {
+        let x = x.r();
+        x.wide && number_air(&x) && value(&x.left.r()) && value(&x.right.r())
+    };
+    values(g) && depth(lines, i, g, &|x, _, _| values(x), 0.0) >= 2
+}
+
+/// The gaps taken for the air between two columns of values (value_columns) are boundaries. Cut once the gaps that
+/// stand out are read (standing_out), which reads a line's gaps against the gaps of its piece.
+fn values_apart(lines: &[Ln]) {
+    for (i, l) in lines.iter().enumerate() {
+        for g in &l.r().gaps {
+            if value_columns(lines, i, g) {
+                g.w().boundary = true;
+            }
+        }
+    }
+}
+
 /// The first boundaries: a wide gap whose stripe stands in two lines or more, a gap in a column of numbers, a
 /// gap between a large word and a small one.
 pub fn first_boundaries(lines: &[Ln]) {
@@ -1950,13 +1975,14 @@ pub fn running_text_joined(lines: &[Ln]) {
     // word, and a layout column's gutter stands between two words stream did not write in a row - beside a short last
     // line, the lines around span it as far as the items' hanging indent (»2022.  [59]«). And not the gap after the
     // bullet that begins the piece: it is a list item's, and its item is no running text (»2.« before »Selskaberne
-    // tager højde for de af«, whose next line begins under »2.«). Decided for all the lines before any is changed:
+    // tager højde for de af«, whose next line begins under »2.«). Nor the air between two columns of values
+    // (value_columns). Decided for all the lines before any is changed:
     // covered reads the boundaries on the lines around
     let mut text: Vec<Gp> = vec![];
     for (i, l) in lines.iter().enumerate() {
         let lr = l.r();
         for g in &lr.gaps {
-            if g.r().boundary && g.r().wide && running_text(i, &lr, g, lines) {
+            if g.r().boundary && g.r().wide && running_text(i, &lr, g, lines) && !value_columns(lines, i, g) {
                 text.push(g.clone());
             }
         }
@@ -2022,7 +2048,8 @@ pub fn through_air(air: &[Gp]) {
 }
 
 /// (6) Which gaps separate two boxes. First the stripes, the numbers and the size; then the gutters' stripes; then,
-/// within the pieces between the boundaries found, the gaps that stand out; then the list items; then the edges of the
+/// within the pieces between the boundaries found, the gaps that stand out; then the air the gutters run through
+/// (through_air) and the air between two columns of values (values_apart); then the list items; then the edges of the
 /// cells stream writes cell by cell.
 ///
 /// (The rules for each are told at the functions below it: stripe, gutter, number, size, stands out, list item - a
@@ -2046,6 +2073,7 @@ pub fn boundaries_of(lines: &[Ln], verticals: &[Rule], horizontals: &[Rule], mar
     let stretch = page_stretch(lines, &at_soi);
     standing_out(lines, &at_soi, &run_of, stretch);
     through_air(&air);
+    values_apart(lines);
     item_gaps(lines, &line_of_gap);
     cells_in_stream(lines);
     heads_over_numbers(lines, horizontals);

@@ -13,7 +13,7 @@ use crate::parts::{block_of, BoxEdges, Edges, Part, Rw};
 use crate::py;
 use crate::read::Picture;
 use crate::records::{identical, truthy, yes, Value};
-use crate::tables::{cell_text, grid_text, head_lines, table_rows_with, Field};
+use crate::tables::{cell_text, grid_text, head_lines, column_headings_joined, table_rows_with, Field};
 use crate::unicode;
 use crate::writer::{destination, formula_line, item_html, numbered, text_of, unlinked, Cells, Code, GridBox, HiddenText, Item, Items, Region, Sec, Section};
 use crate::maps::IndexMap;
@@ -902,6 +902,8 @@ fn row_lines(rows: &[Rw], texts: &[String]) -> Option<Vec<Vec<Bx>>> {
 pub struct Given<'a> {
     pub verticals: &'a [Rule],
     pub horizontals: &'a [Rule],
+    /// the horizontal rules that show on the page (Drawing::shown_across)
+    pub shown_across: &'a [Rule],
     pub fills: &'a [FillBox],
     pub grid: &'a dyn Fn(f64, f64, f64, f64) -> GridBox,
     /// the grid of the page set straight (straight_grid): where a section stands for its headings and running heads
@@ -1142,7 +1144,7 @@ pub fn write(parts: &[Part], given: &Given) -> Vec<Sec> {
     let fields_from = shown.len() + drawings.len() + given.marks.len();
     let drawings: Vec<(usize, K4)> = drawings.iter().enumerate().filter(|(i, _)| !taken.contains(&(shown.len() + i))).map(|(_, x)| *x).collect();
     let empty: Vec<(usize, GridBox, String)> = empty.into_iter().enumerate().filter(|(j, _)| !taken.contains(&(fields_from + j))).map(|(_, x)| x).collect();
-    let sections = write_parts(parts, &images, &drawings, &hidden, &hidden_images, &empty, horizontals, &fields_at, &held_at, &image, &span, &region, &formula, &section, &regions, charts,
+    let sections = write_parts(parts, &images, &drawings, &hidden, &hidden_images, &empty, (horizontals, given.shown_across), &fields_at, &held_at, &image, &span, &region, &formula, &section, &regions, charts,
                                (given.numbers, given.wrote));
     let mut sections = sections;
     let mut cs = charts.clone();
@@ -1164,7 +1166,7 @@ pub fn write(parts: &[Part], given: &Given) -> Vec<Sec> {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn write_parts(parts: &[Part], images: &[(usize, K4, bool)], drawings: &[(usize, K4)], hidden: &[(usize, HiddenText)], hidden_images: &[(usize, crate::writer::Image)],
                empty: &[(usize, GridBox, String)],
-               horizontals: &[Rule], fields_at: &HashMap<usize, Vec<Option<Vec<Field>>>>, held_at: &HashMap<usize, Vec<K4>>,
+               (horizontals, shown_across): (&[Rule], &[Rule]), fields_at: &HashMap<usize, Vec<Option<Vec<Field>>>>, held_at: &HashMap<usize, Vec<K4>>,
                image: &dyn Fn(K4) -> crate::writer::Image,
                span: &dyn Fn(&[Bx], Option<K4>) -> K4,
                region: &dyn Fn(&[Bx]) -> GridBox, formula: &dyn Fn(&[Blk]) -> Option<Vec<Bx>>,
@@ -1445,13 +1447,21 @@ fn write_parts(parts: &[Part], images: &[(usize, K4, bool)], drawings: &[(usize,
                 add(&mut sections, n, s);
             } else {
                 let apart = rows.clone();
-                let rows = if flat {
-                    rows
-                } else {
+                let headings_joined = |rows: Vec<(Rw, Vec<Field>)>| {
                     let joinable: Vec<bool> = rows.iter().map(|(r, _)| formula(&r.r().cells).is_none()).collect();
-                    head_lines(rows, &joinable, horizontals)
+                    let rows = head_lines(rows, &joinable, horizontals);
+                    let joinable: Vec<bool> = rows.iter().map(|(r, _)| formula(&r.r().cells).is_none()).collect();
+                    column_headings_joined(rows, &joinable, horizontals, shown_across)
                 };
-                let rows = if flat || slotted { rows } else { signs_joined(rows) };
+                let mut rows = if flat { rows } else { headings_joined(rows) };
+                if !flat && !slotted {
+                    let columns = rows.first().map_or(0, |(_, f)| f.len());
+                    rows = symbols_joined_with_labels(rows, horizontals);
+                    // try again to join the lines of the column headings: a cell can have spanned the column of symbols
+                    if rows.first().map_or(0, |(_, f)| f.len()) < columns {
+                        rows = headings_joined(rows);
+                    }
+                }
                 let tr: Vec<(Vec<Field>, Option<Vec<Bx>>)> = rows.iter().map(|(r, f)| (f.clone(), formula(&r.r().cells))).collect();
                 let mut cells = if flat { table_of(&tr, None) } else { table_of(&tr, Some(region)) };
                 if !flat {
@@ -1471,29 +1481,52 @@ fn write_parts(parts: &[Part], images: &[(usize, K4, bool)], drawings: &[(usize,
     sections
 }
 
-/// The rows of a table with each sign that stands before a label - »- obligations«, »+ afskrivninger«, »+/- regulering«
-/// - written as the label's beginning, not in a column of its own. A column holds such signs where each text that
-/// begins in it is a sign - dashes, »+«, »=«, »±«, a bullet - with a text of words in the next cell of its row, at most
-/// two and a half line heights from it, or goes on over the column's right edge, as the labels without a sign do. A
-/// dash for no value stands farther from the words after it, and a bullet that stands alone in another column too is a
-/// tick in a column of its own (»Upstream | Own operations | Downstream« over »•  •« before the text about them).
-/// The column is gone where no row has a text on each side of its right edge then. A dash between two numbers in every
-/// row that has it is the middle of a range, and the three are one text.
-fn signs_joined(rows: Vec<(Rw, Vec<Field>)>) -> Vec<(Rw, Vec<Field>)> {
+/// Joins each symbol before a label with the label: »- obligations«, »+ afskrivninger«, »+/- regulering«, »% of
+/// premium«, »☐ Accelerated filer«. The gap after the symbol can make the symbols a separate column. That column is
+/// joined with the next one when at least one row has a symbol with its label, and each row
+///
+/// - has a symbol, not superscripted, in the first column and a label in the next cell, at most two and a half line
+///   heights away,
+/// - has a cell that spans the two columns, or one that spans the first and the column before it,
+/// - or has text in at most one of the two columns, no symbol alone in the first, and no cell that continues the cell
+///   above it.
+///
+/// A label contains two consecutive letters, does not begin with a comma, semicolon, period or colon, and is no number
+/// (heads::number). After a comparison sign it can be one: »180 <= 270 days« after »>«. A dash indicating a missing
+/// value is usually farther from the next text.
+///
+/// The columns stay separate in two cases:
+///
+/// - The symbol, other than a dash, is also in another column without a label after it. It is then a check mark in a
+///   separate column: »Upstream | Own operations | Downstream« above »•  •«.
+/// - A header row has a different symbol in the first column from the other rows: »# | Attribute« above »✓ | serial«.
+///
+/// When the symbol is a dash between a number and a text that begins with a digit in every row that has it, the three
+/// cells are a range, »1 – 10 years«, and are joined. When the result has fewer than two columns, the rows are returned
+/// unchanged.
+fn symbols_joined_with_labels(rows: Vec<(Rw, Vec<Field>)>, horizontals: &[Rule]) -> Vec<(Rw, Vec<Field>)> {
     let before = rows.clone();
     let mut rows = rows;
     let text = |f: Option<&Field>| match f { Some(Field::Text(t)) => crate::heads::plain(t).trim().to_string(), _ => String::new() };
-    let sign = |t: &str| {
+    // one character that is not a letter, a digit, a closing bracket or one of ».,:;!?«, or up to three dashes,
+    // slashes and signs of »+−±=•«, not slashes alone: »+/-«
+    let symbol = |t: &str| {
         let (dash, maths) = (|c: char| unicode::category(c) == "Pd", |c: char| "+−±=•".contains(c));
-        t.chars().count() <= 3 && t.chars().any(|c| dash(c) || maths(c)) && t.chars().all(|c| dash(c) || maths(c) || c == '/')
+        t.chars().count() == 1 && !t.chars().any(|c| unicode::isalnum(c) || unicode::category(c) == "Pe" || ".,:;!?".contains(c))
+            || t.chars().count() <= 3 && t.chars().any(|c| dash(c) || maths(c)) && t.chars().all(|c| dash(c) || maths(c) || c == '/')
     };
-    let words = |t: &str| !crate::heads::number(t) && t.chars().zip(t.chars().skip(1)).any(|(a, b)| a.is_alphabetic() && b.is_alphabetic());
+    let raised = |f: Option<&Field>| matches!(f, Some(Field::Text(t)) if t.trim().starts_with("<sup>"));
+    let has_word = |t: &str| !t.starts_with([',', ';', '.', ':']) && t.chars().zip(t.chars().skip(1)).any(|(a, b)| a.is_alphabetic() && b.is_alphabetic());
+    // after a comparison sign, text containing a word qualifies as a label even when it counts as a number:
+    // »> 180 <= 270 days«
+    let is_label = |s: &str, t: &str| has_word(t) && (!crate::heads::number(t) || ["<", ">", "≤", "≥"].contains(&s));
     let join = |f: &mut Vec<Field>, a: usize, b: usize| {
         if let (Field::Text(s), Field::Text(t)) = (&f[a], &f[b]) {
             f[a] = Field::Text(format!("{} {}", s.trim(), t.trim()));
             f[b] = Field::Left;
         }
     };
+    let heads: crate::maps::HashSet<usize> = crate::heads::head_rows(&rows, horizontals).into_iter().collect();
     let mut k = 0;
     while rows.iter().all(|(_, f)| k + 1 < f.len()) {
         let next = |f: &[Field]| (k + 1..f.len()).find(|&j| f[j] != Field::Left).unwrap_or(f.len());
@@ -1505,23 +1538,31 @@ fn signs_joined(rows: Vec<(Rw, Vec<Field>)>) -> Vec<(Rw, Vec<Field>)> {
                 after.iter().any(|d| (-lh..=2.5 * lh).contains(&(d.x() - c.rt()).max(c.x() - d.rt())))
             })
         };
-        let signs: Vec<bool> = rows.iter().map(|(r, f)| sign(&text(f.get(k))) && words(&text(f.get(next(f)))) && near(r, &text(f.get(k)), &text(f.get(next(f))))).collect();
-        // »•« or »+« alone in another column too, before no words: a mark in a column of its own, as a tick is
-        let mark = rows.iter().zip(&signs).filter(|(_, s)| **s).map(|((_, f), _)| text(f.get(k))).any(|t| {
+        let with_symbol: Vec<bool> = rows.iter().map(|(r, f)| symbol(&text(f.get(k))) && !raised(f.get(k)) && is_label(&text(f.get(k)), &text(f.get(next(f)))) && near(r, &text(f.get(k)), &text(f.get(next(f))))).collect();
+        // the symbol, unless it is a dash, is also in another column without a label after it: the symbols are check marks
+        let tick = rows.iter().zip(&with_symbol).filter(|(_, s)| **s).map(|((_, f), _)| text(f.get(k))).any(|t| {
             !t.chars().all(|c| unicode::category(c) == "Pd")
-                && rows.iter().any(|(_, f)| (0..f.len()).any(|j| j != k && text(f.get(j)) == t && !(j + 1..f.len()).find(|&i| f[i] != Field::Left).is_some_and(|i| words(&text(f.get(i))))))
+                && rows.iter().any(|(_, f)| (0..f.len()).any(|j| j != k && text(f.get(j)) == t && !(j + 1..f.len()).find(|&i| f[i] != Field::Left).is_some_and(|i| is_label(&t, &text(f.get(i))))))
         });
-        let held = !mark && signs.iter().any(|&s| s) && rows.iter().zip(&signs).all(|((_, f), &s)| {
-            s || f[k] == Field::Left || f[k] != Field::Up && f[k + 1] != Field::Up && (text(f.get(k)).is_empty() || f[k + 1] == Field::Left)
+        // a header row has a symbol that none of the other rows has, and they have other symbols: it is the heading of the
+        // symbol column
+        let headed = {
+            let of = |i: usize| text(rows[i].1.get(k));
+            let (upper, lower): (Vec<usize>, Vec<usize>) = (0..rows.len()).filter(|&i| with_symbol[i]).partition(|i| heads.contains(i));
+            !lower.is_empty() && upper.iter().any(|&i| lower.iter().all(|&j| of(j) != of(i)))
+        };
+        let joined = !tick && !headed && with_symbol.iter().any(|&s| s) && rows.iter().zip(&with_symbol).all(|((_, f), &s)| {
+            let (a, b) = (text(f.get(k)), text(f.get(k + 1)));
+            s || f[k] == Field::Left || f[k] != Field::Up && f[k + 1] != Field::Up && (a.is_empty() || f[k + 1] == Field::Left || b.is_empty() && !symbol(&a))
         });
-        if held {
-            // »1 – 10 years«: a dash between two numbers in every row that has it is the middle of a range, one text
+        if joined {
+            // a range in three cells: »1 – 10 years«
             let first = |t: &str| t.chars().find(|&c| unicode::isalnum(c)).is_some_and(|c| c.is_ascii_digit());
-            let range = k > 0 && rows.iter().zip(&signs).all(|((_, f), &s)| {
+            let range = k > 0 && rows.iter().zip(&with_symbol).all(|((_, f), &s)| {
                 if s { text(f.get(k)).chars().all(|c| unicode::category(c) == "Pd") && crate::heads::number(&text(f.get(k - 1))) && first(&text(f.get(next(f)))) }
                 else { text(f.get(k - 1)).is_empty() || f[k] == Field::Left || f[k - 1] == Field::Left }
             });
-            for ((_, f), _) in rows.iter_mut().zip(&signs).filter(|(_, s)| **s) {
+            for ((_, f), _) in rows.iter_mut().zip(&with_symbol).filter(|(_, s)| **s) {
                 let j = (k + 1..f.len()).find(|&j| f[j] != Field::Left).unwrap();
                 join(f, k, j);
                 if range {
@@ -1533,14 +1574,15 @@ fn signs_joined(rows: Vec<(Rw, Vec<Field>)>) -> Vec<(Rw, Vec<Field>)> {
             }
             while rows.iter().all(|(_, f)| k + 1 < f.len()) && rows.iter().all(|(_, f)| f[k] != Field::Left && text(f.get(k)).is_empty() || text(f.get(k + 1)).is_empty()) {
                 for (_, f) in rows.iter_mut() {
-                    let gone = if text(f.get(k + 1)).is_empty() { k + 1 } else { k };
+                    // when neither column has text, a cell that continues the cell above it is kept
+                    let gone = if text(f.get(k + 1)).is_empty() && !(f[k + 1] == Field::Up && text(f.get(k)).is_empty()) { k + 1 } else { k };
                     f.remove(gone);
                 }
             }
         }
         k += 1;
     }
-    // one column is no table
+    // restore the rows if fewer than two columns remain
     if rows.iter().all(|(_, f)| f.len() < 2) { before } else { rows }
 }
 

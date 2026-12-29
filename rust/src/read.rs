@@ -681,11 +681,15 @@ fn blocks_parts(rd: &Reading, blocks: &[Blk], held: &HashMap<u64, Vec<Blk>>, pag
     edges.extend(drawing.segments.iter().filter(|s| s.2 - s.0 > s.3 - s.1).map(|&(l, b, r, t)| ((b + t) / 2.0, l, r))
         .filter(|e| !horizontals.iter().any(|h| (h.0 - e.0).abs() <= thick && (h.1 - e.1).abs() <= thick && (h.2 - e.2).abs() <= thick)));
     // a head that comes again is cut from the rows over it (head_again) and stands over the rows under it: it is
-    // theirs (heads_over); in the tables as they then are, a label that goes on in the next row is one cell
-    // (labels_joined), and a heading over the first row of its group is a row of its own (headings_apart)
+    // their header (heads_over); a table that continues the one above it is merged with it (tables_continued); in the
+    // tables after that, a label that continues in the next row is one cell (labels_joined), and a heading over the first
+    // row of its group is a row of its own (headings_apart). Numbered headings are removed from the tables
+    // (numbered_heads, item_headings)
     let parts = crate::tables::heads_over(head_again(crate::tables::framed_apart(parts, &edges), verticals, horizontals, &drawing.fill), verticals, horizontals, &drawing.fill);
-    let parts = crate::tables::numbered_heads(crate::tables::headings_apart(crate::tables::labels_joined(parts, horizontals, &drawing.fill)));
-    let mut parts = crate::tables::titles_apart(crate::tables::lines_apart(parts, verticals), verticals, horizontals, &drawing.fill);
+    let parts = crate::regions::tables_continued(parts, verticals, horizontals, &drawing.fill);
+    let parts = crate::tables::item_headings(crate::tables::numbered_heads(crate::tables::headings_apart(crate::tables::labels_joined(parts, horizontals, &drawing.fill), horizontals, &drawing.fill)));
+    // a last row of a table, or a single row, that is the first line of the paragraph below it is moved to that paragraph
+    let mut parts = crate::tables::titles_apart(crate::tables::lines_apart(crate::tables::first_lines(parts, verticals, horizontals), verticals), verticals, horizontals, &drawing.fill);
     if page {
         parts = edges_in_place(parts);
     }
@@ -1023,7 +1027,7 @@ fn read_page_as(doc: &Document, n: usize, page: &Page, links: &[Link], own: Opti
         }
         wrote.set(0);
         let hidden_images = hidden_images_of(drawing, h, &ps.parts, &ps.pictures).into_iter().map(|(n, k, x)| (at(n), k, x)).collect();
-        write(&parts, &Given { verticals: &drawing.verticals, horizontals: &drawing.horizontals, fills: &drawing.fill, grid: &grid, straight: &straight, mirror: drawing.mirror,
+        write(&parts, &Given { verticals: &drawing.verticals, horizontals: &drawing.horizontals, shown_across: &drawing.shown_across(), fills: &drawing.fill, grid: &grid, straight: &straight, mirror: drawing.mirror,
                                sha256: &drawing.sha256, bullets: &drawing.bullets, hidden_images,
                                images: images.iter().map(|&(n, k, b)| (at(n), k, b)).collect(), hidden,
                                drawings: drawings.iter().map(|&(n, k)| (at(n), k)).collect(),

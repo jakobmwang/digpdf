@@ -483,7 +483,7 @@ pub fn glyphs_read(tp: &TextPage, links: &[Link], programs: &Programs, hidden: O
     }
     // what the file's own structure tree has under a heading on this page, and each text object's answer
     let headings = crate::tags::heading_content(tp.page);
-    let mut told: HashMap<usize, bool> = HashMap::default();
+    let mut told: HashMap<usize, Option<u8>> = HashMap::default();
     let mut named_at: HashMap<usize, (Option<usize>, String)> = HashMap::default();
     for i in 0..n {
         let u = unsafe { R::FPDFText_GetUnicode(tp.raw, i as i32) };
@@ -640,8 +640,8 @@ pub fn glyphs_read(tp: &TextPage, links: &[Link], programs: &Programs, hidden: O
         let comb = field.filter(|&k| tp.page.fields[k].comb).map(|_| true);
         // under a heading of the file's structure tree: its text object's marked content is
         let tagged = (!headings.is_empty() && !o.is_null())
-            .then(|| *told.entry(o as usize).or_insert_with(|| headings.contains(&unsafe { R::FPDFPageObj_GetMarkedContentID(o) })))
-            .filter(|t| *t);
+            .then(|| *told.entry(o as usize).or_insert_with(|| headings.get(&unsafe { R::FPDFPageObj_GetMarkedContentID(o) }).copied()))
+            .flatten();
         let drawn = is_drawn(i, tp, ocr, &mut shown);
         let colour = if !space { fill_colour(i, tp) } else { None };
         let fam = if !space { Some(family(i, tp, &mut families)) } else { None };

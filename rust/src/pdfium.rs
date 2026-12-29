@@ -520,7 +520,7 @@ fn unmarked_utf8(text: String) -> String {
 }
 
 /// pdfium's UTF-16LE text, up to its terminating zero, a lone surrogate as U+FFFD.
-fn utf16le(b: &[u8]) -> String {
+pub fn utf16le(b: &[u8]) -> String {
     let units: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
     String::from_utf16_lossy(&units)
 }

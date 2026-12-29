@@ -3577,6 +3577,370 @@ pub fn trimmed_groups(groups: Vec<Group>, chart_of: &HashMap<usize, Vec<Blk>>, b
     (new, charted)
 }
 
+/// Returns the groups (trimmed_groups) after merging: a group that continues the table above it (is_table_continuation)
+/// is merged with that table's group, together with the groups between the two, text lines without gutters. »Other
+/// Data:«, »December 31, 2008« and »Net earnings per share of common stock:« are headings within a table. Without the
+/// merge the rows below such a heading are a table without column headings. The heading can also be the first band of
+/// the lower group.
+///
+/// They are not merged when tables_of would divide the combined group between the last row of the upper group and the
+/// first row of the lower one, or when the combined group would not give fewer tables of two rows or more than the two
+/// groups give separately. When tables_of would divide it immediately below the upper group, the lines between the two
+/// are merged with the lower group: »Public schools« below the rule that ends a table header is the first row of the
+/// table below the rule.
+///
+/// Also returns chart_of with the new indexes of the groups. A chart group is never merged with a table.
+fn merge_table_continuations(groups: Vec<Group>, chart_of: &HashMap<usize, Vec<Blk>>, verticals: &[Rule], horizontals: &[Rule]) -> (Vec<Group>, HashMap<usize, Vec<Blk>>) {
+    let mut by_y: Vec<Rule> = horizontals.to_vec();
+    by_y.sort_by(|p, q| p.partial_cmp(q).unwrap_or(std::cmp::Ordering::Equal));
+    let bands = |gs: &[Group]| -> Vec<Vec<Blk>> { gs.iter().flat_map(|g| g.bands.clone()).collect() };
+    let several = |ts: &[Vec<Vec<Blk>>]| ts.iter().filter(|t| count_rows(t) > 1).count().max(1);
+    // the index of the first band after a division of the combined group between the last row of a and the first row of
+    // b, if tables_of divides it there, and whether the combined group is fewer tables than a and b are separately
+    let merged_tables = |a: &Group, lines: &[Group], b: &Group| -> (Option<usize>, bool) {
+        let lower = [bands(lines), b.bands.clone()].concat();
+        let last = a.bands.iter().rposition(|bd| !gut(bd).is_empty()).unwrap_or(0);
+        let first = a.bands.len() + lower.iter().position(|bd| !gut(bd).is_empty()).unwrap_or(0);
+        let merged = tables_of(&[a.bands.clone(), lower].concat(), &by_y, horizontals);
+        let mut end = 0;
+        let division = merged.iter().map(|t| { end += t.len(); end }).find(|&e| last < e && e <= first);
+        (division, several(&merged) < several(&tables_of(&a.bands, &by_y, horizontals)) + several(&tables_of(&b.bands, &by_y, horizontals)))
+    };
+    let mut out: Vec<Group> = vec![];
+    let mut charted: HashMap<usize, Vec<Blk>> = HashMap::default();
+    for (k, mut g) in groups.into_iter().enumerate() {
+        if let Some(row) = chart_of.get(&k) {
+            charted.insert(out.len(), row.clone());
+            out.push(g);
+            continue;
+        }
+        let over = if g.gutters.is_empty() { None } else { (0..out.len()).rev().find(|&i| !out[i].gutters.is_empty()) };
+        match over {
+            Some(i) if !charted.contains_key(&i) && is_table_continuation(&out[i], &out[i + 1..], &g, verticals, horizontals, false) => {
+                match merged_tables(&out[i], &out[i + 1..], &g) {
+                    (None, true) => {
+                        let lines: Vec<Group> = out.drain(i + 1..).collect();
+                        let a = out.last_mut().unwrap();
+                        a.bands.extend(bands(&lines));
+                        a.gutters = merge(&a.gutters, &g.gutters);
+                        a.bands.extend(g.bands);
+                        a.cols = g.cols;
+                    }
+                    (Some(n), _) if n == out[i].bands.len() => {
+                        let lines: Vec<Group> = out.drain(i + 1..).collect();
+                        g.bands = [bands(&lines), g.bands].concat();
+                        out.push(g);
+                    }
+                    _ => out.push(g),
+                }
+            }
+            _ => out.push(g),
+        }
+    }
+    (out, charted)
+}
+
+/// Returns whether the rows of b continue the table a. `lines` are the groups between the two, if any. A row is a band
+/// with a gutter. `formed` is true after the rows and column headings of the page's tables are identified
+/// (tables_continued); more cases qualify then, and they are listed last. Without `formed`, all of these conditions hold:
+///
+/// - a has at least two rows. Its last row has an amount, and so does the first row of b, which is then taken for a
+///   row of data and not for a header row. An amount is a line of text in a cell that has a digit or a dash and no
+///   letters, is not a year and does not end with a full stop, as an item number does (»118.«). A word with a currency
+///   symbol is not checked for letters: »Cdn$ 13,315« is an amount.
+/// - The amounts of a and b end at the same x positions, within the glyph height of b. A number at the left edge of its
+///   row, in the label columns, is a label (»30-34«) and is not compared. Nor is the number of columns: a currency
+///   symbol separated from its amount in some of the rows is a separate column there. Either the amounts of each part
+///   end at two such positions or more, or all of these hold: the left edges of the label columns are equal within the
+///   glyph height of b, each band between the parts is a single line that begins in the label columns of a or at most
+///   one glyph height to the left of them, and in_columns finds no columns of text in the two parts together. The
+///   reason is that separate tables with one column of amounts each often end at the same margin.
+/// - The label columns (label_columns) of the two parts overlap horizontally, and those of each part have letters or
+///   contain only years. Apart from the case above, their left edges are not compared: one part can have unindented
+///   rows, and the other only indented ones.
+/// - Each band between the parts is one block with letters, or with only years, and begins to the left of the right edge
+///   of the label columns: »LIABILITIES AND STOCKHOLDERS' EQUITY« can be centred over them. A block of several lines
+///   ends to the left of all amounts, because a paragraph between two tables is as wide as the tables. The block does
+///   not begin with a list marker (list_marker), as the note »(a) …« below a table and the heading »19. …« above one
+///   do. A band of b above its first row has the same position and no list marker either: a year above the amounts of b
+///   is a column heading, and b is a separate table.
+/// - The rules above or below the text between the parts do not close one frame and open another (separated). Only the
+///   horizontal rules that overlap this text horizontally count, because the double rules below the totals of a table
+///   are below its amounts alone. When there is no text between the parts, the extent of the label columns is used.
+/// - The extraction order does not show two separate tables (rows_apart), and neither does the text between the parts
+///   (tables_apart).
+/// - Neither part is text in layout columns, which is read column by column (in_columns, in_turn), unless its rows are
+///   read row by row (row_by_row).
+///
+/// With `formed`, horizontal rules can replace these conditions: rules divide the rows of a, the lines and b in the same
+/// way (rows_between_rules), the last row of a and the first row of b both have amounts, or neither has, each line between
+/// the parts is one block without a frame, and the extraction order does not show two separate tables (rows_apart).
+///
+/// Otherwise the conditions above hold with these exceptions:
+///
+/// - Some amounts of a can end at a position where no amount of b ends, »Organic growth | 5.8 % | 5.9 %« in the last two
+///   columns. The label columns of b, or a line between the parts, then begin at the left edge of the label columns of
+///   a, within the glyph height, and the first row of b with amounts has letters in its label. A table of maturities by
+///   year, »2018 | $ 1,000«, can follow a table of debt without being a part of it.
+/// - The first rows of b can be without amounts, if each has letters and the position of a line between the parts:
+///   »BALANCE SHEET DATA« with wide spaces between the words.
+/// - A line between the parts can be several blocks.
+///
+/// The first row of b then begins to the left of the right edge of the label columns, because column headings that are
+/// numbers, »40A | 41 | X41«, begin above the values.
+///
+/// With `formed`, b is never merged when its first row repeats a row of a: the text of the first cell is the same, and
+/// at least two and more than half of the remaining texts are also in the row of a. The row is then usually the header
+/// of a separate table: »Year | 0 | 1 | 2 | 3«.
+fn is_table_continuation(a: &Group, lines: &[Group], b: &Group, verticals: &[Rule], horizontals: &[Rule], formed: bool) -> bool {
+    let rows = |g: &Group| -> Vec<Vec<Blk>> { g.bands.iter().filter(|bd| !gut(bd).is_empty()).cloned().collect() };
+    let (ra, rb) = (rows(a), rows(b));
+    if ra.len() < 2 || rb.is_empty() || !ra.iter().chain(&rb).flatten().all(|c| c.has_boxes()) {
+        return false;
+    }
+    let year = |x: &Bx| x.r().words.iter().all(|w| crate::tables::year(&w.r().text));
+    let value = |w: &crate::layout::Wd| w.r().text.chars().any(|c| c.is_numeric() || crate::unicode::category(c) == "Pd");
+    // a word with a currency symbol is ignored when checking for letters: »Cdn$«
+    let letters = |w: &crate::layout::Wd| w.r().text.chars().any(unicode::isalpha) && !w.r().text.chars().any(|c| crate::unicode::category(c) == "Sc");
+    let amounts = |bd: &[Blk]| -> Vec<Bx> {
+        let numbered = |x: &Bx| x.r().words.last().is_some_and(|w| w.r().text.trim_end().ends_with('.'));
+        boxes_in(bd).into_iter().filter(|x| !x.r().words.iter().any(letters) && !year(x) && !numbered(x) && x.r().words.iter().any(value)).collect()
+    };
+    let last_has_amounts = !amounts(ra.last().unwrap()).is_empty();
+    let titles: Vec<Vec<Blk>> = lines.iter().flat_map(|l| l.bands.clone()).collect();
+    let cell_texts = |bd: &[Blk]| -> Vec<String> { bd.iter().map(crate::tables::cell_text).collect() };
+    let header = cell_texts(&rb[0]);
+    let repeated = |r: &Vec<Blk>| {
+        let p = cell_texts(r);
+        let same = header[1..].iter().filter(|t| p[1..].contains(t)).count();
+        p[0] == header[0] && same >= 2 && 2 * same > header.len() - 1
+    };
+    if formed && ra.iter().any(repeated) {
+        return false;
+    }
+    if formed && last_has_amounts != amounts(&rb[0]).is_empty() && rows_between_rules(&a.bands, &titles, &b.bands, horizontals)
+        && titles.iter().all(|bd| bd.len() == 1 && bd[0].r().frame.is_none()) && !rows_apart(&ra, &rb) {
+        return true;
+    }
+    // the first row of b with amounts
+    let Some(first) = rb.iter().position(|bd| !amounts(bd).is_empty()).filter(|&i| last_has_amounts && (formed || i == 0)) else {
+        return false;
+    };
+    // the columns with the row labels: the columns up to the first one that has letters or contains only years, which is
+    // one of the first two after any columns of symbols alone: »% | Paid to Shareholders«, »28 | Long-term debt«. When
+    // neither of the two is such a column, the first column of all
+    let label_columns = |g: &[Vec<Blk>]| -> Vec<Blk> {
+        let k = columns_of(&flat(g), false);
+        let symbols = |c: &[Blk]| !boxes_in(c).iter().any(|x| x.r().words.iter().any(|w| w.r().text.chars().any(unicode::isalnum)));
+        let labels = |c: &[Blk]| has_alpha(c) || boxes_in(c).iter().all(&year);
+        let first = k.iter().take_while(|c| symbols(c)).count();
+        let last = (first..k.len()).take(2).find(|&j| labels(&k[j])).unwrap_or(0);
+        k[..=last].concat()
+    };
+    let (ka, kb) = (label_columns(&ra), label_columns(&rb));
+    let lh = max_lh(&flat(&rb));
+    let marked = |x: &Bx| x.r().words.first().is_some_and(crate::write::list_marker);
+    // the amounts to the right of the row labels: a number that begins its row in the first column is a label (»30-34«)
+    let beside = |r: &[Vec<Blk>], k: &[Blk]| -> Vec<Bx> {
+        r.iter().flat_map(|bd| amounts(bd).into_iter().filter(|x| x.r().x() > min_x(bd) || x.r().x() >= max_r(k)).collect::<Vec<_>>()).collect()
+    };
+    let (va, vb) = (beside(&ra, &ka), beside(&rb, &kb));
+    let left = va.iter().chain(&vb).map(|x| x.r().x()).fold(f64::INFINITY, f64::min);
+    let right = max_r(&ka).max(max_r(&kb));
+    let heading = |bd: &[Blk]| {
+        let boxes = boxes_in(bd);
+        boxes.iter().all(|x| !marked(x) && x.r().x() < right) && boxes.iter().any(|x| min_x(&ka) < x.r().r())
+            && (boxes.len() == 1 || boxes.iter().all(|x| x.r().r() <= left))
+    };
+    let between: Vec<&Vec<Blk>> = a.bands.last().into_iter().chain(lines.iter().flat_map(|l| &l.bands)).chain(b.bands.first()).collect();
+    let mut texts: Vec<Blk> = lines.iter().flat_map(|l| flat(&l.bands)).collect();
+    if texts.is_empty() {
+        texts = [ka.clone(), kb.clone()].concat();
+    }
+    let across: Vec<Rule> = horizontals.iter().filter(|r| overlaps(r.1, r.2, min_x(&texts), max_r(&texts))).cloned().collect();
+    let framed = between.windows(2).any(|w| separated(w[0], w[1], verticals, &across));
+    let layout = |r: &[Vec<Blk>]| in_columns(r, verticals, horizontals, true).is_some_and(|k| in_turn(&k) && !row_by_row(&k, false));
+    let ends = |v: &[Bx]| -> Vec<f64> { v.iter().map(|x| x.r().r()).collect() };
+    let (ea, eb) = (ends(&va), ends(&vb));
+    let several = |p: &[f64]| p.iter().any(|e| (e - p[0]).abs() > lh);
+    let merged: Vec<Vec<Blk>> = a.bands.iter().chain(lines.iter().flat_map(|l| &l.bands)).chain(&b.bands).cloned().collect();
+    let flush = !ea.is_empty() && !eb.is_empty() && (min_x(&ka) - min_x(&kb)).abs() <= lh
+        && lines.iter().flat_map(|l| &l.bands).all(|bd| boxes_in(bd).len() == 1 && min_x(&ka) - lh <= min_x(bd) && min_x(bd) < max_r(&ka))
+        && in_columns(&merged, verticals, horizontals, false).is_none();
+    let labels = |k: &[Blk]| has_alpha(k) || boxes_in(k).iter().all(&year);
+    let within = |p: &[f64], q: &[f64]| p.iter().all(|e| q.iter().any(|f| (e - f).abs() <= lh));
+    let aligned = |x: f64| (min_x(&ka) - x).abs() <= lh;
+    let label: Vec<Blk> = rb[first].iter().filter(|c| c.x() < max_r(&kb)).cloned().collect();
+    let fewer_columns = formed && has_alpha(&label) && (aligned(min_x(&kb)) || titles.iter().any(|bd| aligned(min_x(bd))));
+    (several(&ea) && several(&eb) || flush) && (within(&ea, &eb) || fewer_columns) && within(&eb, &ea)
+        && (!formed || rb[..first].iter().all(|bd| has_alpha(bd) && heading(bd)) && min_x(&rb[0]) < right)
+        && labels(&ka) && labels(&kb) && overlaps(min_x(&ka), max_r(&ka), min_x(&kb), max_r(&kb))
+        && titles.iter().all(|bd| (formed || bd.len() == 1) && bd.iter().all(|c| c.has_boxes()) && (has_alpha(bd) || boxes_in(bd).iter().all(&year)) && heading(bd))
+        && b.bands.iter().take_while(|bd| gut(bd).is_empty()).all(|bd| !bd[0].has_boxes() || heading(bd))
+        && !rows_apart(&ra, &rb) && !tables_apart(&ra, &titles, &rb) && !framed && !layout(&ra) && !layout(&rb)
+}
+
+/// Returns whether horizontal rules show that the bands of a, `lines` and b are rows of one table. The rules used are
+/// those that cross all the text from its left edge to its right edge, within the glyph height (rule_across). There are at
+/// least three, and each begins and ends at the same x positions as the first one, within the glyph height. All of these
+/// conditions hold:
+///
+/// - Between two consecutive rules there is text, and at most one band with a gutter, because a table that has rules
+///   only around its header and below its last row can be followed by another table of the same width.
+/// - At least two rows of a are separated by a rule. There is a rule between a and b, and between consecutive lines: a
+///   note and a paragraph between two tables have no rule between them.
+/// - The space between a rule and the text below it is, from the last row of a to the first row of b, at most half a
+///   glyph height more than the largest such space in a. There is more space above the title of a separate table.
+/// - No line of text in the first row of b contains only years, which would be column headings.
+fn rows_between_rules(a: &[Vec<Blk>], lines: &[Vec<Blk>], b: &[Vec<Blk>], horizontals: &[Rule]) -> bool {
+    let mut by_y: Vec<Rule> = horizontals.to_vec();
+    by_y.sort_by(|p, q| p.partial_cmp(q).unwrap_or(std::cmp::Ordering::Equal));
+    let with_text = |bands: &[Vec<Blk>]| -> Vec<Vec<Blk>> { bands.iter().filter(|bd| bd.iter().any(|c| c.has_boxes())).cloned().collect() };
+    let (a, lines, b) = (with_text(a), with_text(lines), with_text(b));
+    let all = [a.clone(), lines.clone(), b.clone()].concat();
+    let text = flat(&all);
+    let (x0, x1, lh) = (min_x(&text), max_r(&text), max_lh(&flat(&b)));
+    let low = |bd: &[Blk]| py::min_of(boxes_in(bd).iter().map(|x| x.baseline()));
+    let high = |bd: &[Blk]| py::max_of(boxes_in(bd).iter().map(|x| x.top()));
+    let (Some(first), Some(last)) = (all.first(), all.last()) else { return false };
+    let (top, bottom) = (high(first), low(last));
+    // the vertical position of each rule, from top to bottom, with the x positions of its ends
+    let mut rules: Vec<(f64, f64, f64)> = vec![];
+    for r in by_y.iter().rev().filter(|r| bottom - 2.0 * lh < r.0 && r.0 < top) {
+        if rules.last().is_some_and(|q| q.0 - r.0 <= lh / 4.0) || rule_across(r.0, x0, x1, lh, &by_y).is_none() {
+            continue;
+        }
+        let near = || by_y.iter().filter(|q| (q.0 - r.0).abs() <= EDGE_NOISE * lh && overlaps(q.1, q.2, x0 - lh, x1 + lh));
+        rules.push((r.0, py::min_of(near().map(|q| q.1)), py::max_of(near().map(|q| q.2))));
+    }
+    if rules.len() < 3 || rules.iter().any(|r| (r.1 - rules[0].1).abs() > lh || (r.2 - rules[0].2).abs() > lh) {
+        return false;
+    }
+    // for each band, the number of rules above the middle of its height
+    let place = |bd: &[Blk]| { let m = (low(bd) + high(bd)) / 2.0; rules.iter().take_while(|r| r.0 > m).count() };
+    let places: Vec<usize> = all.iter().map(|bd| place(bd)).collect();
+    let rows: Vec<usize> = (0..all.len()).filter(|&i| !gut(&all[i]).is_empty()).collect();
+    let (n, m) = (places[rows.iter().copied().filter(|&i| i < a.len()).last().unwrap_or(0)], a.len() + lines.len());
+    let Some(&next) = rows.iter().find(|&&i| i >= m) else { return false };
+    let space = |k: usize| all.iter().zip(&places).filter(|(_, p)| **p == k).map(|(bd, _)| rules[k - 1].0 - high(bd)).fold(f64::INFINITY, f64::min);
+    let own = (places[0].max(1)..=n).map(&space).filter(|s| s.is_finite()).fold(f64::NEG_INFINITY, f64::max);
+    (1..rules.len()).all(|k| places.contains(&k))
+        && rows.windows(2).all(|w| places[w[0]] < places[w[1]])
+        && places[0] < n && n < places[next]
+        && places[a.len()..m].windows(2).all(|w| w[0] < w[1])
+        && (n + 1..=places[next]).all(|k| space(k) <= own + lh / 2.0)
+        && !boxes_in(&all[next]).iter().any(|x| x.r().words.iter().all(|w| crate::tables::year(&w.r().text)))
+}
+
+/// Returns the parts after each table that continues the table above it (is_table_continuation) is merged with that
+/// table. The parts between the two become rows: »Balance Sheet Data (at end of period)«. merge_table_continuations
+/// merges groups before their rows are identified, and does not merge all of these. At most four parts are between the
+/// two tables, because more parts are usually text between separate tables. Blocks directly before a row that are to the
+/// left of it and at its height are the first cells of that row: the last line of a label of two lines, »occupancy
+/// costs«, whose amounts were read as a row without a label.
+///
+/// A single row below a table that is not in a table of its own, »Total | $6,000.4 | …«, is merged in the same way under
+/// these conditions:
+///
+/// - The distance between its baseline and that of the text above it is at most half a glyph height more than the largest
+///   such distance between two rows of the table. A page footer, »Annual Report | 165«, is usually further away.
+/// - Its first cell is not a list marker alone, »(1) | Includes $39.3 million …«.
+/// - Its gutters together with those of the table are not more than the table has.
+pub fn tables_continued(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fills: &[crate::drawing::FillBox]) -> Vec<Part> {
+    let group = |bands: Vec<Vec<Blk>>| Group { bands, gutters: vec![], cols: vec![], ruled: false };
+    let cells = |rows: &[Rw]| -> Vec<Vec<Blk>> { rows.iter().map(|r| r.r().cells.clone()).collect() };
+    let plain = |t: &Tb| t.r().slots.is_none() && !t.r().passes && !t.r().cut;
+    // the distance between the lowest line of a band and the highest line of the next one
+    let distance = |p: &[Blk], q: &[Blk]| {
+        py::min_of(boxes_in(p).iter().map(|x| x.baseline())) - py::max_of(boxes_in(q).iter().map(|x| x.baseline()))
+    };
+    // the number of blocks last in `parts` that are the first cells of the row: each is to the left of the row's cells and
+    // of the next block, and its last line is at the height of the row. »occupancy costs« is the last line of a label of
+    // two lines, and the amounts are at its height
+    let labels_of = |parts: &[Part], row: &[Blk]| -> usize {
+        if row.is_empty() || !row.iter().all(|c| c.has_boxes()) {
+            return 0;
+        }
+        let (mut left, lh) = (min_x(row), max_lh(row));
+        let height = py::max_of(boxes_in(row).iter().map(|x| x.baseline()));
+        parts.iter().rev().take_while(|p| match p {
+            Part::Block(b) if b.has_boxes() && b.rt() <= left && (py::min_of(b.r().boxes.iter().map(|x| x.baseline())) - height).abs() <= lh / 2.0 => {
+                left = b.x();
+                true
+            }
+            _ => false,
+        }).count()
+    };
+    let mut out: Vec<Part> = vec![];
+    for p in parts {
+        let mut below: Vec<Rw> = match &p {
+            Part::Table(b) if plain(b) => b.r().rows.clone(),
+            Part::Row(r) if r.r().cells.len() > 1 => vec![r.clone()],
+            _ => vec![],
+        };
+        let mut labels = below.first().map_or(0, |r| labels_of(&out, &r.r().cells));
+        if labels > 0 {
+            let mut cells: Vec<Blk> = out[out.len() - labels..].iter().filter_map(|d| d.block().cloned()).collect();
+            // the end of a word that was divided by a hyphen is in the line above, and its own line has no text left:
+            // »integration-« and »related«. The first cell is then both blocks
+            let above = out.len().checked_sub(labels + 1).and_then(|i| out[i].block().cloned());
+            if let Some(a) = above.filter(|a| a.has_boxes() && crate::tables::cell_text(&cells[0]).is_empty() && overlaps(a.x(), a.rt(), cells[0].x(), cells[0].rt())) {
+                if distance(std::slice::from_ref(&a), &cells[..1]) <= HALFWAY * max_lh(&cells[..1]) {
+                    let boxes = a.r().boxes.iter().chain(cells[0].r().boxes.iter()).cloned().collect();
+                    cells[0] = replaced(&a, boxes);
+                    labels += 1;
+                }
+            }
+            cells.extend(below[0].r().cells.clone());
+            below[0] = Row::new(cells);
+        }
+        let above = if below.is_empty() { None } else { out.iter().rposition(|d| matches!(d, Part::Table(_))) };
+        let merged = above.and_then(|i| {
+            let Part::Table(a) = &out[i] else { return None };
+            let between: Vec<Vec<Blk>> = out[i + 1..out.len() - labels].iter().map(|d| match d {
+                Part::Block(b) => vec![b.clone()],
+                Part::Row(r) => r.r().cells.clone(),
+                Part::Table(_) => vec![],
+            }).collect();
+            let rows = cells(&a.r().rows);
+            if !plain(a) || between.len() > 4 || !is_table_continuation(&group(rows.clone()), &[group(between.clone())], &group(cells(&below)), verticals, horizontals, true) {
+                return None;
+            }
+            if p.is_row() {
+                let (note, gutters) = (crate::tables::is_marker(&below[0].r().cells[0]), &a.r().gutters);
+                if note || crate::parts::merge(gutters, &below[0].r().gutters()).len() > gutters.len() {
+                    return None;
+                }
+                let step = rows.windows(2).map(|w| distance(&w[0], &w[1])).fold(f64::NEG_INFINITY, f64::max);
+                let text = between.last().or(rows.last())?;
+                if distance(text, &below[0].r().cells) > step + max_lh(&below[0].r().cells) / 2.0 {
+                    return None;
+                }
+            }
+            let t = crate::records::Rec::new(a.r().clone());
+            // a line between the tables that is read as several blocks is one cell: »BALANCE SHEET DATA« with wide
+            // spaces between the words
+            let line = |bd: Vec<Blk>| {
+                let words = bd.iter().all(|c| c.r().boxes.len() == 1 && (c.r().boxes[0].baseline() - bd[0].r().boxes[0].baseline()).abs() <= max_lh(&bd) / 2.0);
+                Row::new(if words { vec![crate::parts::replaced(&bd[0], bd.iter().flat_map(|c| c.r().boxes.clone()).collect())] } else { bd })
+            };
+            for r in between.into_iter().map(line).chain(below.iter().cloned()) {
+                t.w().add(r);
+            }
+            // not merged if head_again divides the merged table: the lower one repeats the column headings of the upper one
+            if crate::tables::head_again(vec![Part::Table(t.clone())], verticals, horizontals, fills).len() > 1 {
+                return None;
+            }
+            Some((i, t))
+        });
+        match merged {
+            Some((i, t)) => { out.truncate(i); out.push(Part::Table(t)); }
+            None => out.push(p),
+        }
+    }
+    out
+}
+
 /// The groups (trimmed_groups) where runs of them are read in layout columns joined into one: the groups,
 /// chart_of by their new places, and layout: the place of a joined group -> its columns, read one after the
 /// other.
@@ -3943,6 +4307,115 @@ pub fn read_groups(groups: &[Group], chart_of: &HashMap<usize, Vec<Blk>>, layout
     out
 }
 
+/// The two fields of a layout on either side of a rule drawn down between them, and what stands over and under them:
+/// (over, left, right, under), or None. lh is the median line height.
+///
+/// The rule is at least 3 lh long, and nothing shows it as a rule of a table: no horizontal rule touches it, or passes
+/// an end of it within lh; no other vertical rule stands at its x; and no vertical rule with the same ends, within lh,
+/// stands outside the text on its left or right, at most WIDE lh away. The same x is within 0.1 lh.
+///
+/// No block beside the rule crosses it. The baselines beside it stand between its ends, or at most lh under the lower
+/// end. Stream writes the blocks on one side (those that count, counted) before the blocks on the other. Each field has
+/// a line of text at least half as wide as the field, and one of them has a block with two such lines. This is to leave
+/// out the names along a chart's axis and the labels on either side of a line in a drawing.
+///
+/// The bands over the rule's upper end belong to the fields too, as titles of theirs, from the lowest and up, until a
+/// block or a horizontal rule crosses the rule's x, or stream no longer writes one field before the other. If anything
+/// is left over the fields, it is one block of one line, as the page's number, or a block or a horizontal rule crosses
+/// the rule's x there or within lh of it, as in a table over both fields. The same holds for what stands under the rule.
+///
+/// The fields end where the rule ends. They do not if a block of several lines under the rule begins at the same x as
+/// the lowest block of a field, within half an lh, and at most WIDE lh under it, and no horizontal rule crosses the
+/// rule's x between them. The rule then stands beside a part of a field: the line down a list of points in the right one
+/// of two layout columns.
+///
+/// Without this the gutter between the fields was a gutter of the table over them, and their paragraphs were rows of it.
+fn ruled_fields(blocks: &[Blk], verticals: &[Rule], horizontals: &[Rule]) -> Option<[Vec<Blk>; 4]> {
+    if verticals.is_empty() || blocks.len() < 2 || !blocks.iter().all(|b| b.has_boxes()) {
+        return None;
+    }
+    let lh = py::median(boxes_in(blocks).iter().map(|x| x.lh()));
+    let baselines = |b: &Blk| (py::min_of(b.r().boxes.iter().map(|x| x.baseline())), py::max_of(b.r().boxes.iter().map(|x| x.baseline())));
+    let written = |d: &[Blk]| -> Vec<usize> { d.iter().filter(|b| counted(&b.r())).flat_map(|b| boxes_in(&[b.clone()])).map(|x| x.soi()).collect() };
+    let in_turn = |left: &[Blk], right: &[Blk]| {
+        let (l, r) = (written(left), written(right));
+        !l.is_empty() && !r.is_empty() && (l.iter().max() < r.iter().min() || r.iter().max() < l.iter().min())
+    };
+    let bottom = |d: &[Blk]| py::min_of(d.iter().map(|b| b.bottom()));
+    let top = |d: &[Blk]| py::max_of(d.iter().map(|b| b.top()));
+    // a rule across x between two heights
+    let ruled = |x: f64, lo: f64, hi: f64| horizontals.iter().any(|r| lo <= r.0 && r.0 <= hi && r.1 < x && x < r.2);
+    let mut rules = joined_rules(verticals, 0.1 * lh);
+    rules.sort_by(|p, q| (q.2 - q.1).partial_cmp(&(p.2 - p.1)).unwrap_or(std::cmp::Ordering::Equal));
+    for &(x, y0, y1) in &rules {
+        if y1 - y0 < 3.0 * lh || rules.iter().filter(|r| (r.0 - x).abs() <= 0.1 * lh).count() > 1
+            || horizontals.iter().any(|r| y0 - lh <= r.0 && r.0 <= y1 + lh && r.1 <= x + 0.1 * lh && x - 0.1 * lh <= r.2) {
+            continue;
+        }
+        let across = |b: &Blk| b.x() < x && x < b.rt();
+        let (mut over, mut left, mut right, mut under) = (vec![], vec![], vec![], vec![]);
+        let mut cut = false;
+        for b in blocks {
+            let (lo, hi) = baselines(b);
+            if lo > y1 {
+                over.push(b.clone());
+            } else if hi < y0 - lh {
+                under.push(b.clone());
+            } else if lo < y0 - lh || hi > y1 || across(b) {
+                cut = true;
+                break;
+            } else if b.rt() <= x {
+                left.push(b.clone());
+            } else {
+                right.push(b.clone());
+            }
+        }
+        if cut || left.is_empty() || right.is_empty() || !in_turn(&left, &right) {
+            continue;
+        }
+        let (x0, x1) = (min_x(&left), max_r(&right));
+        let edge = |r: &Rule| r.0 <= x0 && x0 - r.0 <= WIDE * lh || x1 <= r.0 && r.0 - x1 <= WIDE * lh;
+        if rules.iter().any(|r| (r.1 - y0).abs() <= lh && (r.2 - y1).abs() <= lh && edge(r)) {
+            continue;
+        }
+        // the number of lines at least half as wide as the field, in the block that has the most of them
+        let wide = |d: &[Blk]| {
+            let width = max_r(d) - min_x(d);
+            d.iter().map(|b| b.r().boxes.iter().filter(|x| text_box(&x.r()) && 2.0 * (x.rt() - x.x()) >= width).count()).max().unwrap_or(0)
+        };
+        let (l, r) = (wide(&left), wide(&right));
+        if l.min(r) < 1 || l.max(r) < 2 {
+            continue;
+        }
+        while !over.is_empty() {
+            let band = bands_of(&over).pop().unwrap();
+            let edge = py::max(top(&left), top(&right));
+            let (mut l, mut r) = (left.clone(), right.clone());
+            for b in &band {
+                if b.rt() <= x { l.push(b.clone()) } else { r.push(b.clone()) }
+            }
+            if band.iter().any(across) || ruled(x, py::min(edge, bottom(&band)), py::max(edge, top(&band))) || !in_turn(&l, &r) {
+                break;
+            }
+            let ids: HashSet<u64> = band.iter().map(|b| b.id()).collect();
+            over.retain(|b| !ids.contains(&b.id()));
+            (left, right) = (l, r);
+        }
+        let apart = |d: &[Blk]| d.is_empty() || d.len() == 1 && d[0].r().boxes.len() == 1 || d.iter().any(across) || ruled(x, bottom(d) - lh, top(d) + lh);
+        // whether a block of several lines goes on under the rule in the column of a field's lowest block
+        let goes_on = [&left, &right].into_iter().any(|field| {
+            let last = field.iter().min_by(|p, q| p.bottom().total_cmp(&q.bottom())).unwrap();
+            under.iter().any(|b| {
+                b.r().boxes.len() > 1 && (b.x() - last.x()).abs() <= 0.5 * lh && last.bottom() - b.top() <= WIDE * lh && !ruled(x, b.top(), last.bottom())
+            })
+        });
+        if apart(&over) && apart(&under) && !goes_on {
+            return Some([over, left, right, under]);
+        }
+    }
+    None
+}
+
 /// (9) The reading order: the blocks in the order they are to be read.
 ///
 /// If the region can be split into bands from the top down, into columns from the left, or both, stream chooses: the
@@ -3968,6 +4441,11 @@ pub fn read_groups(groups: &[Group], chart_of: &HashMap<usize, Vec<Blk>>, layout
 /// the page reads them - inside the chart, on its own, stream chose the columns, and the value of the dark bar of 2024
 /// stood after the year.
 pub fn regions_of(blocks: &[Blk], verticals: &[Rule], horizontals: &[Rule], bands: bool) -> Vec<Part> {
+    if !bands {
+        if let Some(fields) = ruled_fields(blocks, verticals, horizontals) {
+            return fields.iter().filter(|d| !d.is_empty()).flat_map(|d| regions_of(d, verticals, horizontals, false)).collect();
+        }
+    }
     if blocks.len() == 1 {
         return blocks_parts(blocks.to_vec());
     }
@@ -4045,6 +4523,7 @@ pub fn regions_of(blocks: &[Blk], verticals: &[Rule], horizontals: &[Rule], band
     let charts = chart_rows(&b_, horizontals, &by_y);
     let (groups, chart_of) = band_groups(&b_, &charts, blocks, verticals, horizontals, &by_y);
     let (groups, chart_of) = trimmed_groups(groups, &chart_of, blocks, verticals, horizontals);
+    let (groups, chart_of) = merge_table_continuations(groups, &chart_of, verticals, horizontals);
     let (groups, chart_of, layout) = layout_runs(groups, &chart_of, verticals, horizontals);
     let out = read_groups(&groups, &chart_of, &layout, blocks, verticals, horizontals, &by_y);
     for x in &out {
@@ -4112,11 +4591,7 @@ pub fn one_row(t: &Tb) -> Vec<Part> {
         return vec![Part::Table(t.clone())];
     }
     let cells_of = |i: usize| rows[i].r().cells.clone();
-    let mut g: Vec<G2> = vec![];
-    for r in py::sorted_by_key(rows.iter().cloned(), |r| -(r.r().cells.len() as i64)) {
-        let gs: Vec<G2> = r.r().gutters().into_iter().filter(|&(lo, hi)| lo < hi).collect();
-        g = merge(&g, &gs);
-    }
+    let g = crate::tables::common_gutters(&rows);
     let mut middles: Vec<f64> = g.iter().map(|&(lo, hi)| (lo + hi) / 2.0).collect();
     py::sort_floats(&mut middles);
     let all: Vec<Blk> = rows.iter().flat_map(|r| r.r().cells.clone()).collect();

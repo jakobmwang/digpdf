@@ -193,8 +193,8 @@ pub struct Glyph {
     pub field: Option<usize>,
     /// that field is a comb (Field.comb)
     pub comb: Option<bool>,
-    /// it stands under a heading of the file's own structure tree (tags::heading_content)
-    pub tagged: Option<bool>,
+    /// it stands under a heading of the file's own structure tree: the heading's level (tags::heading_content)
+    pub tagged: Option<u8>,
     /// the record's own (identical)
     pub id: u64,
 }
@@ -409,8 +409,8 @@ pub struct RawWord {
     pub field: Option<usize>,
     /// the piece of a line it stands in that stands on other pages too (repeats::mark)
     pub repeats: Option<std::rc::Rc<crate::repeats::Repeat>>,
-    /// the file's own structure tree has it under a heading, all of it (Glyph.tagged)
-    pub tagged: Option<bool>,
+    /// the file's own structure tree has it under a heading, all of it: the level of its first glyph (Glyph.tagged)
+    pub tagged: Option<u8>,
     /// what the boxes and the fields nothing is typed in of a form that stand right before it and right after it on
     /// its line write, from the left (fields_in_lines): ☒, ☐, <span data-field></span>
     pub field_marks: Option<(Vec<String>, Vec<String>)>,

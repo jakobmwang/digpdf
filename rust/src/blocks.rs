@@ -654,6 +654,11 @@ fn out_of_item(lines: &[Ln], blk: &Blk, a: &Bx, b: &Bx, p: f64) -> bool {
     rows.len() > 1 && rows[1..].iter().all(|x| out(x).abs() <= gap) && out(b) > gap
 }
 
+/// All letters of box x are underlined, and none of its words is a link's.
+pub fn underlined(x: &Bx) -> bool {
+    matches!(underline_of(x), (on, 0, false) if on > 0)
+}
+
 /// The first word of box x has underlined letters.
 fn begins_underlined(x: &Bx) -> bool {
     x.r().words.first().and_then(|w| w.r().raw.clone()).is_some_and(|raw| {
@@ -695,7 +700,7 @@ fn glued(lines: &[Ln], horizontals: &[Rule], between: &[Vec<Bx>]) -> Vec<Blk> {
         }) || (!va.is_empty() && !vb.is_empty() && !va.iter().any(|x| vb.contains(x)))
             || a.is_some_and(|a| {
                 let boxes = &block[&a.id()].r().boxes;
-                boxes.iter().all(|x| matches!(underline_of(x), (on, 0, false) if on > 0))
+                boxes.iter().all(underlined)
                     && boxes.iter().any(lettered)
                     && !begins_underlined(b)
                     && lettered(b)

@@ -186,7 +186,7 @@ dependencies = [
 
 [[package]]
 name = "digpdf"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "crc32fast",
  "fancy-regex",

@@ -704,6 +704,53 @@ pub fn shows_under(k: Box4, under: &Under, from: usize) -> Option<bool> {
     out
 }
 
+/// The parts of a thin piece that no fill painted later takes away, or the whole piece, as one that does not show, where
+/// none is left. A fill takes away the part of the piece where it holds all of the thickness of the piece's box, if it is
+/// a rectangle, or one of a path of them, not seen through, and in the colour that part of the piece is drawn on, where
+/// the piece itself is in another colour: the page then looks as if nothing were drawn there. A white box over the middle
+/// of a black line on white paper divides the line in two. A fill in another colour than the ground takes nothing away:
+/// the lines of a chart go on behind its bars.
+fn uncovered(piece: Piece, under: &Under, paper: Rgb) -> Vec<Piece> {
+    let k = piece.k;
+    let Some(s) = grid_span(k, under.side) else { return vec![piece] };
+    let level = k.2 - k.0 >= k.3 - k.1;
+    let part = |k: Box4, a: f64, b: f64| if level { (py::max(k.0, a), k.1, py::min(k.2, b), k.3) } else { (k.0, py::max(k.1, a), k.2, py::min(k.3, b)) };
+    // the colour is asked for at eight points of the part, for the field under it may be painted cell by cell, and the
+    // line may be drawn where two cells meet; none of the points is on the middle of the part, where cells often meet
+    let on = |c: Rgb, p: Box4| [0.125, 0.375, 0.625, 0.875].iter().all(|a| [0.25, 0.75].iter().all(|b| {
+        let (x, y) = if level { (p.0 + a * (p.2 - p.0), p.1 + b * (p.3 - p.1)) } else { (p.0 + b * (p.2 - p.0), p.1 + a * (p.3 - p.1)) };
+        like_colour(Some((c.0, c.1, c.2, 255)), ground_under((x, y, x, y), under, paper, Some(piece.on), true))
+    }));
+    let mut over: BTreeSet<usize> = BTreeSet::new();
+    for cx in s.0..=s.1 {
+        for cy in s.2..=s.3 {
+            over.extend(under.cells.get(&(cx, cy)).into_iter().flatten().copied().filter(|&i| i >= piece.at && !under.through.contains(&i)));
+        }
+    }
+    // the parts left, along the piece
+    let mut left = vec![if level { (k.0, k.2) } else { (k.1, k.3) }];
+    let whole = left.clone();
+    for i in over {
+        let (_, c, full) = &under.under[i];
+        let (Some(c), Some(full)) = (c, full) else { continue };
+        if like_colour(piece.colour, Some(*c)) {
+            continue;
+        }
+        for f in full {
+            let (from, to, holds) = if level { (f.0, f.2, f.1 <= k.1 && k.3 <= f.3) } else { (f.1, f.3, f.0 <= k.0 && k.2 <= f.2) };
+            if holds && from < to && left.iter().any(|&(a, b)| from < b && a < to) && on(*c, part(k, from, to)) {
+                left = left.into_iter().flat_map(|(a, b)| if from < b && a < to { vec![(a, from), (to, b)] } else { vec![(a, b)] }).filter(|(a, b)| a < b).collect();
+            }
+        }
+    }
+    if left == whole {
+        return vec![piece];
+    }
+    let parts: Vec<Piece> = left.into_iter().map(|(a, b)| Piece { k: part(k, a, b), inked: part(piece.inked, a, b), ..piece.clone() })
+        .filter(|p| p.inked.0 <= p.inked.2 && p.inked.1 <= p.inked.3).collect();
+    if parts.is_empty() { vec![Piece { seen: Some(false), ..piece }] } else { parts }
+}
+
 /// What is painted over a thin piece later says whether it shows as far as it says it (shows_under): a piece a later
 /// fill covers does not show, whatever it is drawn on.
 pub fn covered_later(seen: Option<bool>, over: Option<bool>) -> Option<bool> {
@@ -722,8 +769,8 @@ pub fn rule_shows(seen: impl IntoIterator<Item = Option<bool>>) -> Option<bool> 
 }
 
 /// A thin piece of a rule as drawn_objects holds it: its box, where it was put in (raster, vector, curves, ink,
-/// fills) as (list, from, to), its colour, its object's index, whether it shows, and how many things were painted
-/// when it was drawn (what is painted after it may cover it: shows_under).
+/// fills) as (list, from, to), its colour, its object's index, whether it shows, how many things were painted before it
+/// (what it is drawn on), and how many when it was drawn (what is painted after it may cover it: shows_under).
 #[derive(Clone, Debug)]
 pub struct Piece {
     pub k: Box4,
@@ -731,6 +778,7 @@ pub struct Piece {
     pub colour: Option<Colour4>,
     pub index: usize,
     pub seen: Option<bool>,
+    pub on: usize,
     pub at: usize,
     /// drawn by a path only stroked with a segment neither level nor upright, or a curve (path_slanted)
     pub slanted: bool,
@@ -1243,7 +1291,7 @@ pub fn drawn_objects(page: &Page) -> Drawn {
                 if ks.len() > 1 && ks.iter().all(|k| py::min(k.2 - k.0, k.3 - k.1) <= RULE_THICK) && encloses_nothing(obj, &mut rd) && !hatched(&ks) {
                     let pen = colour_of(obj.raw, R::FPDFPageObj_GetStrokeColor);
                     let lines: Vec<Piece> = ks.iter().map(|&k| Piece {
-                        k, made: vec![], colour: pen, index, seen: seen_on(pen, drawn_on(k, &under, paper, Some(painted))), at: under.under.len(), slanted: false, inked: k
+                        k, made: vec![], colour: pen, index, seen: seen_on(pen, drawn_on(k, &under, paper, Some(painted))), on: painted, at: under.under.len(), slanted: false, inked: k
                     }).collect();
                     // a line no longer than a rule is thick is a dot: the cap of an error bar
                     let long: Vec<&Box4> = ks.iter().filter(|k| py::max(k.2 - k.0, k.3 - k.1) > RULE_THICK).collect();
@@ -1270,7 +1318,7 @@ pub fn drawn_objects(page: &Page) -> Drawn {
                 let strokes = if kind == R::FPDF_PAGEOBJ_PATH && rd.fill == 0 { stroke_ink(obj, &chain, &mut rd) } else { vec![] };
                 let inked = strokes.into_iter().map(|k| cut_box(k, shows)).filter(|k| k.2 >= k.0 && k.3 >= k.1)
                     .reduce(|u, k| (py::min(u.0, k.0), py::min(u.1, k.1), py::max(u.2, k.2), py::max(u.3, k.3)));
-                pieces.push(Piece { k: (l, b, r, t), made: vec![], colour: ink_colour, index, seen, at: under.under.len(), slanted, inked: inked.unwrap_or((l, b, r, t)) });
+                pieces.push(Piece { k: (l, b, r, t), made: vec![], colour: ink_colour, index, seen, on: painted, at: under.under.len(), slanted, inked: inked.unwrap_or((l, b, r, t)) });
                 continue;
             }
             let before = [raster.len(), vector.len(), curves.len(), ink.len(), fills.len()];
@@ -1313,7 +1361,7 @@ pub fn drawn_objects(page: &Page) -> Drawn {
             let after = [raster.len(), vector.len(), curves.len(), ink.len(), fills.len()];
             let made: Vec<(usize, usize, usize)> = (0..5).map(|j| (j, before[j], after[j])).collect();
             if thin {
-                pieces.push(Piece { k: (l, b, r, t), made: made.clone(), colour: ink_colour, index, seen, at: under.under.len(), slanted, inked: (l, b, r, t) });
+                pieces.push(Piece { k: (l, b, r, t), made: made.clone(), colour: ink_colour, index, seen, on: painted, at: under.under.len(), slanted, inked: (l, b, r, t) });
             }
             if let Some(line) = line {
                 let pen = colour_of(obj.raw, R::FPDFPageObj_GetStrokeColor);
@@ -1345,7 +1393,8 @@ pub fn drawn_objects(page: &Page) -> Drawn {
         known = found.iter().flatten().map(|p| p.k).collect();
         pieces.extend(found.into_iter().flatten());
     }
-    // what is painted over a piece or a line later may cover it (shows_under)
+    // what is painted later may cover a part of a piece (uncovered), or all of a piece or a line (shows_under)
+    pieces = pieces.into_iter().flat_map(|k| uncovered(k, &under, paper)).collect();
     for k in pieces.iter_mut() {
         k.seen = covered_later(k.seen, shows_under(k.k, &under, k.at));
     }

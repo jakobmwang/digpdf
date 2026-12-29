@@ -329,14 +329,21 @@ pub fn column_start(m: usize, t: &Tb, body: &[G2]) -> Option<f64> {
     if e.iter().all(|v| (v - mid).abs() <= EDGE_NOISE * lh) { Some(mid) } else { None }
 }
 
-/// The rule drawn right under the cell - under its last line, within a glyph height - that stands under no
-/// other cell of its row and is wider than the cell, or None.
-pub fn rule_under(c: &Blk, others: &[Blk], horizontals: &[Rule]) -> Option<G2> {
+/// The rule drawn between the cell and the row under it (under), that stands under no other cell of its row and is wider
+/// than the cell, or None.
+pub fn rule_under(c: &Blk, others: &[Blk], horizontals: &[Rule], under: &[Blk]) -> Option<G2> {
+    let (a, b) = rule_between(c, under, horizontals)?;
+    if a < c.x() && c.rt() < b && !others.iter().any(|d| overlaps(a, b, d.x(), d.rt())) { Some((a, b)) } else { None }
+}
+
+/// The rule between a cell and the row under it (under) that the cell stands over, the highest of several, or None. A
+/// rule that stands under a cell of that row as well is not between the two: the rule under "Reported" and "Constant /
+/// Currency", where "Reported" stands beside "Currency" and is a cell of the row under "Constant / Currency".
+fn rule_between(c: &Blk, under: &[Blk], horizontals: &[Rule]) -> Option<G2> {
     let lh = py::max_of(c.r().boxes.iter().map(|b| b.lh()));
-    let (bottom, x, r) = (c.bottom(), c.x(), c.rt());
-    let under: Vec<Rule> = horizontals.iter().filter(|&&(y, a, b)| bottom - lh < y && y < bottom && overlaps(a, b, x, r)).copied().collect();
-    let (_, a, b) = py::max_by_key(under.into_iter(), |r| *r)?;
-    if a < x && r < b && !others.iter().any(|d| overlaps(a, b, d.x(), d.rt())) { Some((a, b)) } else { None }
+    let low = under.iter().map(|d| d.top()).fold(c.bottom() - lh, f64::min);
+    let between = |&&(y, a, b): &&Rule| low < y && y < c.bottom() && overlaps(a, b, c.x(), c.rt()) && !under.iter().any(|d| d.bottom() > y && overlaps(a, b, d.x(), d.rt()));
+    py::max_by_key(horizontals.iter().filter(between).copied(), |r| *r).map(|(_, a, b)| (a, b))
 }
 
 /// The rule under the cell together with the rules beside it on the same line, each a gap narrower than a glyph height
@@ -358,31 +365,41 @@ fn rules_beside(rule: G2, c: &Blk, others: &[Blk], horizontals: &[Rule]) -> Vec<
 /// The rule under the cell (rule_under) when the cell is centred on it within a glyph height, or else, where the rule
 /// goes under several columns, on it and the rules beside it that stand under no other cell of the row (rules_beside:
 /// »Number and nature of facilities« over the rule of three columns and the one of »Total«, in the middle of both) - a
-/// head beside others, no value: that is its own column's, wherever on the rule it is set -, or, for a cell alone in
-/// its row, a head over the table, when the rule begins at a column after the first: the rule under it when it stands
-/// over the rule's middle, or the rule that ties it to the row under it (head_rules: right under it, across it, over
-/// two cells of that row or more and cutting none, the head written by stream with that row). A rule from the table's
-/// edge is the border of the row, under a head set right (»2025«), while one that begins at a column of numbers is the
-/// head's: »Effectifs au 31 décembre«, set off the middle of its rule over the columns of »Europe«, »dont France« and
-/// »Afrique«; »December 31,« set right over its rule over 2006, 2005 and 2004; »Year Ended December 31,« over a rule
-/// further down than a glyph height, over 2003, 2002 and 2001. A value beside others in its row stands over the rule of
-/// a group of columns (»-38%« under the band of 2025), and an hour alone in its row stands at one end of the row's
-/// border, written with the hours over and under it (»0« in a timetable). under: the cells of the row under the cell,
-/// table: the table's cells. Or None.
+/// head beside others, no value: that is its own column's, wherever on the rule it is set -, or, when the rule begins at
+/// a column after the first, the rule under a cell alone in its row that stands over the rule's middle, or the rule under
+/// a cell beside others that is no value, wherever on the rule it is set, where the rule goes under several columns and
+/// no cell over it begins between the end of the first and the end of the last (»Thousands of U.S. dollars« beside
+/// »Millions of yen«, the row of the columns' names under them), or, for a cell alone in its row, a head over the table
+/// whose rule begins at a column after the first, the rule that ties it to the row under it
+/// (head_rules: right under it, across it, over two cells of that row or more and cutting none, the head written by
+/// stream with that row). A rule from the table's edge is the border of the row, under a head set right (»2025«), while
+/// one that begins at a column of numbers is the head's: »Effectifs au 31 décembre«, set off the middle of its rule
+/// over the columns of »Europe«, »dont France« and »Afrique«; »December 31,« set right over its rule over 2006, 2005
+/// and 2004; »Year Ended December 31,« over a rule further down than a glyph height, over 2003, 2002 and 2001. A value
+/// beside others in its row stands over the rule of a group of columns (»-38%« under the band of 2025), and an hour
+/// alone in its row stands at one end of the row's border, written with the hours over and under it (»0« in a
+/// timetable). under: the cells of the row under the cell, table: the table's cells. Or None.
 pub fn own_rule(c: &Blk, others: &[Blk], horizontals: &[Rule], g_: &[G2], body: &[G2], under: &[Blk], table: &[Blk]) -> Option<G2> {
     let after_first = |a: f64| column_begins_at(a, g_, body).unwrap_or(0) > 0;
-    if let Some(rule) = rule_under(c, others, horizontals) {
+    if let Some(rule) = rule_under(c, others, horizontals, under) {
         let mid = (rule.0 + rule.1) / 2.0;
         let lh = py::max_of(c.r().boxes.iter().map(|b| b.lh()));
         let off = |(a, b): G2| ((a + b) / 2.0 - (c.x() + c.rt()) / 2.0).abs();
-        let several = column_begins_at(rule.0, g_, body).zip(column_ends_at(rule.1, g_, body)).is_some_and(|(f, l)| f < l);
+        let columns = column_begins_at(rule.0, g_, body).zip(column_ends_at(rule.1, g_, body)).filter(|(f, l)| f < l);
+        let several = columns.is_some();
         if off(rule) > lh && several && !others.is_empty() && !valued(&cell_text(c)) {
             if let Some(whole) = rules_beside(rule, c, others, horizontals).into_iter().filter(|&r| off(r) <= lh).min_by(|p, q| off(*p).total_cmp(&off(*q))) {
                 return Some(whole);
             }
         }
+        // no cell over this one begins between the end of the rule's first column and the end of its last: one that
+        // does can be the name of a column after the first, the head of a wider group, or a value
+        let first = || columns.is_some_and(|(f, l)| {
+            let top = py::max_of(c.r().boxes.iter().map(|b| b.baseline()));
+            !table.iter().any(|d| d.has_boxes() && d.x() > body[f].1 && d.x() < body[l].1 && py::min_of(d.r().boxes.iter().map(|b| b.baseline())) > top)
+        });
         if off(rule) <= lh
-            || others.is_empty() && c.x() <= mid && mid <= c.rt() && after_first(rule.0) {
+            || after_first(rule.0) && if others.is_empty() { c.x() <= mid && mid <= c.rt() } else { !valued(&cell_text(c)) && first() } {
             return Some(rule);
         }
     }
@@ -444,11 +461,11 @@ pub fn centred_on(a: f64, b: f64, f: usize, l: usize, g_: &[G2], body: &[G2]) ->
 /// Whether the cell lines up with the columns f to l (the group): centred on a box whose edges stand in the
 /// gutters around them, at the table's edge no further beyond their text than the gutter on the other side is
 /// wide, or over a rule of its own (rule_under) that begins at f and ends at l.
-pub fn lines_up(c: &Blk, f: usize, l: usize, others: &[Blk], g_: &[G2], body: &[G2], horizontals: &[Rule]) -> bool {
+pub fn lines_up(c: &Blk, f: usize, l: usize, others: &[Blk], g_: &[G2], body: &[G2], horizontals: &[Rule], under: &[Blk]) -> bool {
     if centred_on(c.x(), c.rt(), f, l, g_, body) {
         return true;
     }
-    rule_under(c, others, horizontals).is_some_and(|rule| column_begins_at(rule.0, g_, body) == Some(f) && column_ends_at(rule.1, g_, body) == Some(l))
+    rule_under(c, others, horizontals, under).is_some_and(|rule| column_begins_at(rule.0, g_, body) == Some(f) && column_ends_at(rule.1, g_, body) == Some(l))
 }
 
 /// The row's fields: each cell's text in its column, a cell under another in the same column after <br>.
@@ -600,6 +617,12 @@ fn heads_wide(c: &Blk, under: &[Blk], next: &[bool]) -> bool {
 /// with a cell under it - its edge the cell's edge (EDGE_NOISE) - is set at that cell, not centred on a run, and says
 /// nothing of how far it reaches: »Group 2« at the left of »VF1«, the first of its five columns, »Loss Adjustment
 /// Expense Amounts« at the left of its »Paid«. Or None. over: the row over it; next: as heads_wide.
+///
+/// One case is examined before these: a rule is under this cell alone, and the cell is centred on the rule, within one
+/// glyph height. The run is then all cells that have their centres within the extent of the rule. There must be at
+/// least two, the rule must cover them within one glyph height, no vertical rule may divide them, and they may not be
+/// numbers below a number. »Options Outstanding« is the heading of the three columns that its rule covers, although its
+/// right edge is also the right edge of the second column's heading.
 fn run_headed(c: &Blk, others: &[Blk], over: &[Blk], under: &[Blk], walls: &[bool], next: &[bool], rule: Option<G2>) -> Option<(usize, usize)> {
     let walled = |f: usize, l: usize| (f..l).any(|q| walls[q]);
     let ruled = |q: usize| rule.is_none_or(|(a, b)| { let m = (under[q].x() + under[q].rt()) / 2.0; a <= m && m <= b });
@@ -615,6 +638,16 @@ fn run_headed(c: &Blk, others: &[Blk], over: &[Blk], under: &[Blk], walls: &[boo
     }).collect();
     let own_cells = over_of(c, under);
     let lh = py::max_of(c.r().boxes.iter().map(|b| b.lh()));
+    // a heading centred on a rule that is under it alone spans all the columns that the rule covers
+    if let Some((a, b)) = rule.filter(|&(a, b)| ((c.x() + c.rt()) / 2.0 - (a + b) / 2.0).abs() <= lh && !others.iter().any(|d| overlaps(d.x(), d.rt(), a, b))) {
+        let covered: Vec<usize> = (0..under.len()).filter(|&q| ruled(q)).collect();
+        if let (Some(&f), Some(&l)) = (covered.first(), covered.last()) {
+            let whole = a - lh <= under[f].x() && under[l].rt() <= b + lh;
+            if f < l && whole && !walled(f, l) && !(number(c) && under[f..=l].iter().any(number)) {
+                return Some((f, l));
+            }
+        }
+    }
     let set = under.iter().any(|d| (d.x() - c.x()).abs() <= EDGE_NOISE * lh || (d.rt() - c.rt()).abs() <= EDGE_NOISE * lh);
     if set || !heads_wide(c, under, next) {
         return None;
@@ -652,30 +685,46 @@ fn upper_line(c: &Blk, under: &[Blk], horizontals: &[Rule], apart: f64) -> bool 
         && !ruled_off(std::slice::from_ref(c), std::slice::from_ref(d), horizontals)
 }
 
-/// The columns (first, last) a line alone in its row stands under: those of what it is centred under in the row over it
-/// (over: its cells by x, each with its column and its box; ends: the column each one's box ends in). A unit line under
-/// a head, »(In thousands)«, is set in the middle of the columns it speaks of, and it begins in one of them: it stood
-/// in that one alone, »(in thousands)« in the column of »Building and Improvements« under »As of December 31, 2016«,
-/// which covers the six columns. Under a cell that covers several columns, centred on it as its lines are on each
-/// other - within a glyph height - and no wider, it covers the same; else under the widest run of two cells or more
-/// side by side, right of the labels' column, that it is centred on, with no rule drawn down between them (drawn: per
-/// divider) - on the cells' boxes, their rules or their text, or on the place of their columns (body), from where the
-/// first one's text begins to where the last one's ends: »Millions of yen« under »North America«, »Europe«, »countries«
-/// and the short »Total«, off the middle of the names' text. But where the one cell it stands under is the only
-/// one of the run over values (measured: by columns, first and last), it is that one's: »(In thousands)« under »Income«,
-/// between the columns of states and of dates, is the unit of the incomes alone. A line centred on a run is centred as well on the run's
-/// middle cell: the line under one cell of the run alone is that cell's next line - »(per share)« under »Price« -
-/// unless a rule is drawn between them, which ends the cell over it: »(In thousands)« under the rule of »2006«, the
-/// middle one of three years. A number under numbers is a value under values. And the one cell it stands under is the
-/// run's middle one, as many cells before it as after it: »(in thousands)« under »Square Footage (i)«, the second of
-/// the four names right of the labels', is set under that name. The line is none of these where it is the upper line of
-/// the one cell it stands over in the row under it (under), words over words with no rule between, a line apart at
-/// most - »Other foreign« over »countries«, in the middle of the seven columns under »Fiscal year 2002« - or written
-/// right before it in stream, as the lines of one name are: »Weighted Average« under »Options Outstanding«, an empty
-/// line over »Contractual Life / (in years)«. Nor where it is set at an edge of the words it stands under, its edge
-/// theirs (EDGE_NOISE): a label under a label, with a rule between them as between all the table's rows. A turned line
-/// and a formula's are placed as they stand.
-fn lone_under(c: &Blk, over: &[(Blk, usize, G2)], under: &[Blk], ends: &[usize], body: &[G2], drawn: &[bool], horizontals: &[Rule], measured: &dyn Fn(usize, usize) -> bool) -> Option<(usize, usize)> {
+/// The cell of the row under a line (under) that the line is the upper line of (upper_line) and is centred on, within
+/// half a glyph height, as the lines of one name set in the middle of its column are - »North« over »America«,
+/// »Accumulated« over »Amortization« - or None.
+fn line_of<'a>(c: &Blk, under: &'a [Blk], horizontals: &[Rule]) -> Option<&'a Blk> {
+    let lh = py::max_of(c.r().boxes.iter().map(|b| b.lh()));
+    let d = under.iter().find(|d| overlaps(c.x(), c.rt(), d.x(), d.rt()))?;
+    let words = !crate::heads::number(&crate::heads::plain(&cell_text(c))) && !marks_only(&cell_text(c));
+    (words && ((c.x() + c.rt()) - (d.x() + d.rt())).abs() <= lh && upper_line(c, under, horizontals, HALFWAY)).then_some(d)
+}
+
+/// The columns (first, last) a line alone in its row stands under: those of what it is centred under in the rows over
+/// it (over: the nearest cells over the columns, by x, each with its column and its box; ends: the column each one's
+/// box ends in). A unit line under a head, »(In thousands)«, is set in the middle of the columns it speaks of, and it
+/// begins in one of them: it stood in that one alone, »(in thousands)« in the column of »Building and Improvements«
+/// under »As of December 31, 2016«, which covers the six columns. Under a cell that covers several columns, centred on
+/// it as its lines are on each other - within a glyph height - and no wider, it covers the same; else under the longest
+/// run of two cells or more side by side, right of the labels' column, that it is centred on, with no rule drawn down
+/// between them (walls: per divider) - on the cells' boxes, their rules or their text, or on the place of their columns
+/// (body), from where the first one's text begins to where the last one's ends: »Millions of yen« under »North
+/// America«, »Europe«, »countries« and the short »Total«, off the middle of the names' text. The place can begin at the
+/// column of currency signs (signs: per column) before the first one's column as well: a unit is also set in the middle
+/// of signs and amounts. But where the one cell it stands under is the only one of the run over values (measured: by
+/// columns, first and last), it is that one's: »(In thousands)« under »Income«, between the columns of states and of
+/// dates, is the unit of the incomes alone. A line centred on a run stands under the run's middle cell as well: the
+/// line under one cell of the run alone is that cell's next line - »(per share)« under »Price« - unless a rule is drawn
+/// between them or the last line of the cell over it is underlined, either of which ends that cell: »(In thousands)«
+/// under the rule of »2006«, the middle one of three years. Nor is it taken for the next line of a cell whose words
+/// another cell of the run has as well: »(In thousands)« under »As Restated«, which stands under »2005« and under
+/// »2004«. A number under numbers is a value under values. And the one cell it stands under is the run's middle one, as
+/// many cells before it as after it: »(in thousands)« under »Square Footage (i)«, the second of the four names right of
+/// the labels', is set under that name. The line is none of these where it is the upper line of the one cell it stands
+/// over in the row under it (under), words over words with no rule between, a line apart at most - »Other foreign« over
+/// »countries«, in the middle of the seven columns under »Fiscal year 2002« - or written right before it in stream, as
+/// the lines of one name are: »Weighted Average« under »Options Outstanding«, an empty line over »Contractual Life /
+/// (in years)«. Nor where it is set at an edge of the words it stands under, its edge theirs (EDGE_NOISE): a label
+/// under a label, with a rule between them as between all the table's rows. A line that begins or ends where the cells
+/// of its column do (at_edge) is that column's, unless it stands under the middle cell of a run it is centred on, as
+/// above: »(in thousands)« ends where the amounts under »2012« end by chance. A turned line and a formula's are placed
+/// as they stand.
+fn lone_under(c: &Blk, over: &[(Blk, usize, G2)], under: &[Blk], ends: &[usize], body: &[G2], (walls, signs): (&[bool], &[bool]), horizontals: &[Rule], measured: &dyn Fn(usize, usize) -> bool, at_edge: bool) -> Option<(usize, usize)> {
     let (mid, lh) = ((c.x() + c.rt()) / 2.0, py::max_of(c.r().boxes.iter().map(|b| b.lh())));
     if c.r().boxes.iter().any(|b| b.r().turned != 0.0 || b.r().formula_box) {
         return None;
@@ -690,13 +739,18 @@ fn lone_under(c: &Blk, over: &[(Blk, usize, G2)], under: &[Blk], ends: &[usize],
     // the middle cell of a run ends at the rule drawn under it, whether it covers one column or several, and the line
     // under the rule is the run's: »(in thousands)« under the ruled »2017«, over the columns of »$« and of its amounts,
     // between »2018« and »2016«
-    let ruled = |q: usize| ruled_off(std::slice::from_ref(&over[q].0), std::slice::from_ref(c), horizontals);
+    let ruled = |q: usize| ruled_off(std::slice::from_ref(&over[q].0), std::slice::from_ref(c), horizontals) || over[q].0.r().boxes.last().is_some_and(crate::blocks::underlined);
+    // the name over the line is whole without it: another cell of the run has the same words
+    let whole = |q: usize, f: usize, l: usize| (f..=l).any(|p| p != q && cell_text(&over[p].0) == cell_text(&over[q].0));
+    // the columns' place begins at the currency signs before the first one's amounts
+    let begins = |k: usize| if k > 1 && signs[k - 1] { body[k - 1].0 } else { body[k].0 };
     let above = |f: usize, l: usize| -> Vec<usize> { (f..=l).filter(|&q| overlaps(c.x(), c.rt(), over[q].2.0, over[q].2.1)).collect() };
     let mut best: Option<(usize, usize)> = None;
     for f in 0..over.len() {
         for l in f + 1..over.len() {
-            if over[f].1 == 0 || (f..l).any(|q| over[q].2.1 > over[q + 1].2.0 || (ends[q]..over[q + 1].1.max(ends[q])).any(|k| drawn[k]))
-                || !(centred(over[f].2.0, py::max_of(over[f..=l].iter().map(|d| d.2.1))) || centred(body[over[f].1].0, body[ends[l]].1))
+            if over[f].1 == 0 || (f..l).any(|q| over[q].2.1 > over[q + 1].2.0 || (ends[q]..over[q + 1].1.max(ends[q])).any(|k| walls[k]))
+                || !(centred(over[f].2.0, py::max_of(over[f..=l].iter().map(|d| d.2.1))) || centred(over[f].0.x(), over[l].0.rt()) || centred(body[over[f].1].0, body[ends[l]].1)
+                    || centred(begins(over[f].1), body[ends[l]].1))
                 || (f..=l).any(|q| marks_only(&cell_text(&over[q].0)))
                 || number(c) && over[f..=l].iter().any(|d| number(&d.0)) {
                 continue;
@@ -709,16 +763,22 @@ fn lone_under(c: &Blk, over: &[(Blk, usize, G2)], under: &[Blk], ends: &[usize],
             }
         }
     }
-    if let Some(q) = own.filter(|&q| !best.is_some_and(|(f, l)| above(f, l) == [q] && ruled(q) && q - f == l - q)) {
+    if at_edge && !best.is_some_and(|(f, l)| { let a = above(f, l); a.len() == 1 && (ruled(a[0]) || whole(a[0], f, l)) && a[0] - f == l - a[0] }) {
+        return None;
+    }
+    if let Some(q) = own.filter(|&q| !best.is_some_and(|(f, l)| above(f, l) == [q] && (ruled(q) || whole(q, f, l)) && q - f == l - q)) {
         return Some((over[q].1, ends[q]));
     }
     let (f, l) = best?;
     let above = above(f, l);
-    if above.len() == 1 && (!ruled(above[0]) || above[0] - f != l - above[0])
+    if above.len() == 1 && (!ruled(above[0]) && !whole(above[0], f, l) || above[0] - f != l - above[0])
         || above.iter().any(|&q| !number(&over[q].0) && set(over[q].0.x(), over[q].0.rt())) {
         return None;
     }
-    Some((over[f].1, ends[l]))
+    // where the last of the columns is one of currency signs, the line stands over the column of the amounts after it
+    // too, unless a rule is drawn between them
+    let last = ends[l];
+    Some((over[f].1, if signs[last] && last + 1 < body.len() && !walls[last] { last + 1 } else { last }))
 }
 
 pub fn to_rule(i: usize, m: usize, rule: G2, ks: &mut [usize], boxes: &mut [G2]) -> bool {
@@ -1104,6 +1164,11 @@ fn table_fields(t: &Tb, verticals: &[Rule], horizontals: &[Rule], fills: &[FillB
     }
     // the values under a row: a column of signs alone holds none
     let values_below = |n: usize| -> Vec<Option<G2>> { below[n].iter().map(|e| e.and_then(|(g, sign)| (!sign).then_some(g))).collect() };
+    // a cell that can be a heading: words or years, not an amount and not a currency sign
+    let head_like = |d: &Blk| {
+        let t = cell_text(d);
+        !bare(&t).is_empty() && (!amount(&t) && !currency(&t) || years(&t))
+    };
     let mut placed: Vec<Placed> = vec![];
     for (n, r) in rows.iter().enumerate() {
         let rcells = r.r().cells.clone();
@@ -1142,10 +1207,6 @@ fn table_fields(t: &Tb, verticals: &[Rule], horizontals: &[Rule], fills: &[FillB
         //   where that head stands in the next column: »Commercial Lease« over its »2017« and »2016«.
         let col = |d: &Blk| dividers.iter().filter(|&&x| x < d.x()).count();
         let mid_col = |d: &Blk| dividers.iter().filter(|&&x| x < (d.x() + d.rt()) / 2.0).count();
-        let head_like = |d: &Blk| {
-            let t = cell_text(d);
-            !bare(&t).is_empty() && (!amount(&t) && !currency(&t) || years(&t))
-        };
         // a row of heads: no amount stands in it, nor in a row before it
         let no_amount = |cs: &[Blk]| !cs.iter().any(|d| {
             let t = cell_text(d);
@@ -1311,9 +1372,30 @@ fn table_fields(t: &Tb, verticals: &[Rule], horizontals: &[Rule], fills: &[FillB
             let rest: Vec<Blk> = cells.iter().filter(|d| !identical(Some(*d), Some(c))).cloned().collect();
             let rule = c.r().set_in.or_else(|| own_rule(c, &rest, horizontals, &g_, &body, &under, &all));
             if let Some(rule) = rule {
-                if let Some(m) = column_begins_at(rule.0, &g_, &body) {
-                    if !to_rule(i, m, rule, &mut ks, &mut boxes) {
-                        blocked.push((i, m, rule));
+                // A rule that begins inside a column covers the columns whose first cell under the heading has its middle
+                // over the rule, if there are two or more, and the columns up to the one the rule ends at: a wide amount or
+                // label in another row can reach past the place where the rule begins. A line alone in its row, such as
+                // "(In thousands)", is no cell of one column. The first column has the row labels and is left out
+                let mut first: Vec<Option<bool>> = vec![None; ng + 1];
+                for d in rows[n + 1..].iter().map(|r| r.r().cells.clone()).filter(|cs| cs.len() > 1).flatten().filter(|d| !marks_only(&cell_text(d))) {
+                    let mid = (d.x() + d.rt()) / 2.0;
+                    first[col(&d)].get_or_insert(rule.0 <= mid && mid <= rule.1);
+                }
+                let over: Vec<usize> = if column_begins_at(rule.0, &g_, &body).is_some() || !head_like(c) { vec![] } else { (1..ng + 1).filter(|&m| first[m] == Some(true)).collect() };
+                let place = if over.iter().filter(|&&m| !signs[m] && !marks[m]).count() >= 2 {
+                    let last = column_ends_at(rule.1, &g_, &body).unwrap_or(0).max(over[over.len() - 1]);
+                    // with the column of currency signs before the first column, if the rule is under the signs too
+                    let m = over[0];
+                    let from = if m > 1 && signs[m - 1] && rule.0 <= (body[m - 1].0 + body[m - 1].1) / 2.0 { m - 1 } else { m };
+                    Some((from, (body[from].0, body[last].1)))
+                } else {
+                    // a rule that ends in the gutter before the column, on the near side of its divider, does not move the
+                    // cell: the line under the words »ASSETS«, in the middle of the names of the rows and their leaders
+                    column_begins_at(rule.0, &g_, &body).filter(|&m| m == 0 || rule.1 > dividers[m - 1]).map(|m| (m, rule))
+                };
+                if let Some((m, bx)) = place {
+                    if !to_rule(i, m, bx, &mut ks, &mut boxes) {
+                        blocked.push((i, m, bx));
                     }
                 }
             } else if k < ng && g_[k].0 < c.x() && !drawn[k] && !others.contains(&(k + 1))
@@ -1364,28 +1446,170 @@ fn table_fields(t: &Tb, verticals: &[Rule], horizontals: &[Rule], fills: &[FillB
     }
     // the heads of the groups the row under them repeats over (the group), from the bottom up: a head's box is its group
     let mut texts: Vec<Vec<String>> = placed.iter().map(|p| fields_of(&p.cells, &p.ks, &g_)).collect();
+    let placed_cells: Vec<Vec<Blk>> = placed.iter().map(|p| p.cells.iter().filter(|c| c.has_boxes() && !cell_text(c).is_empty()).cloned().collect()).collect();
+    // the groups set from a row further down, over rows of upper lines: [(row of the heads, first, last), ...]. A row
+    // between the two that repeats over fewer of the same columns does not set their heads again
+    let mut headed: Vec<(usize, usize, usize)> = vec![];
     for i in (1..placed.len()).rev() {
         // the words the page shows, not the hidden text nor how they look or link
         let shown: Vec<String> = texts[i].iter().map(|t| TAG.replace_all(&HIDDEN_MARK.replace_all(t, ""), "").into_owned()).collect();
-        let groups = groups_of(&shown);
+        // A column of currency signs and the column of its amounts have one heading, which can stand in either, and so do a
+        // column of amounts and the marks after them: "2015 | 2014 | 2013" repeats over the amounts of two groups. For each
+        // heading: the column it stands in, the last column it is over, and its text.
+        let mut headed_columns: Vec<(usize, usize, String)> = vec![];
+        for (m, t) in shown.iter().enumerate() {
+            match headed_columns.last_mut() {
+                Some((_, l, _)) if t.is_empty() && (marks[m] && !signs[m] || signs[*l]) => *l = m,
+                Some((f, l, text)) if signs[*l] && text.is_empty() => (*f, *l, *text) = (m, m, t.clone()),
+                _ => headed_columns.push((m, m, t.clone())),
+            }
+        }
+        // a heading that reaches over the next column, itself or its box, where its row has nothing, is over that column
+        // too, and the column has no entry of its own (free: the first column after the heading before). Not a cell in the
+        // column of the row labels
+        for (k, l, _) in headed_columns.iter_mut().filter(|c| c.0 > 0) {
+            let end = (0..placed[i].cells.len()).filter(|&q| placed[i].ks[q] == *k).fold(0.0, |a, q| py::max(a, py::max(placed[i].cells[q].rt(), placed[i].boxes[q].1)));
+            while *l < ng && shown[*l + 1].is_empty() && (body[*l + 1].0 + body[*l + 1].1) / 2.0 <= end {
+                *l += 1;
+            }
+        }
+        let mut free = 0;
+        headed_columns.retain(|c| {
+            let own = c.0 >= free;
+            if own { free = c.1 + 1 }
+            own
+        });
+        let groups: Vec<(usize, usize)> = groups_of(&headed_columns.iter().map(|c| c.2.clone()).collect::<Vec<_>>())
+            .into_iter().map(|(f, l)| (headed_columns[f].0, headed_columns[l].1)).collect();
+        // equal amounts beside each other are no headings
+        let values = |&(f, l): &(usize, usize)| shown[f..=l].iter().any(|t| amount(t) && !years(t));
+        if groups.iter().any(values) {
+            continue;
+        }
         if groups.is_empty() {
             continue;
         }
-        let p = &mut placed[i - 1];
-        for j in 0..p.cells.len() {
-            let c = p.cells[j].clone();
-            let over: Vec<(usize, usize)> = groups.iter().copied().filter(|&(f, l)| c.x() < body[l].1 && c.rt() > body[f].0).collect();
-            let others: Vec<Blk> = p.cells.iter().filter(|d| !identical(Some(*d), Some(&c))).cloned().collect();
-            if p.titles[j] || over.len() != 1 {
-                continue;
-            }
-            let (f, l) = over[0];
-            if !others.iter().any(|d| d.x() < body[l].1 && d.rt() > body[f].0) && lines_up(&c, f, l, &others, &g_, &body, horizontals) {
-                p.ks[j] = f;
-                p.boxes[j] = (body[f].0, body[l].1);
+        // headings under a row of years that repeats, one for each group and centred on it: "Net sales" and "Segment income"
+        // under "2015 | 2014 | 2013 | 2015 | 2014 | 2013"
+        let of_years = headed_columns.iter().filter(|c| groups.iter().any(|&(f, l)| f <= c.0 && c.0 <= l)).all(|c| years(&c.2));
+        if of_years && i + 1 < placed.len() {
+            let p = &placed[i + 1];
+            let own: Vec<(usize, usize, usize)> = groups.iter().filter_map(|&(f, l)| {
+                let over = |c: &Blk, (f, l): (usize, usize)| c.x() < body[l].1 && c.rt() > body[f].0;
+                let mut cs = (0..p.cells.len()).filter(|&j| over(&p.cells[j], (f, l)));
+                let j = cs.next().filter(|_| cs.next().is_none())?;
+                let (c, t) = (&p.cells[j], cell_text(&p.cells[j]));
+                let row: Vec<&Blk> = placed_cells[i].iter().filter(|d| over(d, (f, l))).collect();
+                if row.is_empty() {
+                    return None;
+                }
+                let mid = (py::min_of(row.iter().map(|d| d.x())) + py::max_of(row.iter().map(|d| d.rt()))) / 2.0;
+                (!p.titles[j] && c.has_boxes() && head_like(c) && !years(&t) && groups.iter().filter(|&&g| over(c, g)).count() == 1
+                    && ((c.x() + c.rt()) / 2.0 - mid).abs() <= py::max_of(c.r().boxes.iter().map(|b| b.lh()))).then_some((j, f, l))
+            }).collect();
+            if own.len() == groups.len() {
+                let p = &mut placed[i + 1];
+                for (j, f, l) in own {
+                    (p.ks[j], p.boxes[j]) = (f, (body[f].0, body[l].1));
+                }
+                texts[i + 1] = fields_of(&p.cells, &p.ks, &g_);
             }
         }
-        texts[i - 1] = fields_of(&p.cells, &p.ks, &g_);
+        // the cell of row n that heads the group from column f to column l: it lines up with the group, and stands over
+        // no other group and beside no other cell over this one
+        let head_of = |n: usize, (f, l): (usize, usize)| -> Option<usize> {
+            let p = &placed[n];
+            let over = |c: &Blk, (f, l): (usize, usize)| c.x() < body[l].1 && c.rt() > body[f].0;
+            let own: Vec<usize> = (0..p.cells.len()).filter(|&j| over(&p.cells[j], (f, l))).collect();
+            let [j] = own[..] else { return None };
+            let c = &p.cells[j];
+            let others: Vec<Blk> = p.cells.iter().filter(|d| !identical(Some(*d), Some(c))).cloned().collect();
+            (!p.titles[j] && c.has_boxes() && groups.iter().filter(|&&g| over(c, g)).count() == 1 && lines_up(c, f, l, &others, &g_, &body, horizontals, &placed_cells[n + 1])).then_some(j)
+        };
+        // the cell of row n that is the heading of the group from column f to column l although it does not line up with it,
+        // if row n has one such cell for each group (one_each): "2017 Quarters" to the left of the middle of its four
+        // columns, "Training, step one" at the left of its two. A cell centred on one heading of the group, or set at its
+        // edge, is the heading of that column alone, unless a rule under it covers the group. Half a line height between two
+        // edges is allowed, because the last letter of one can reach further right: "Net of" over "Accumulated". A cell
+        // under a heading that lines up with the group and has a rule under it is not the heading of the group: "Rating
+        // Tier" under "Life Insurance Subsidiary"
+        let beside = |n: usize, (f, l): (usize, usize)| -> Option<usize> {
+            let p = &placed[n];
+            let over = |c: &Blk, (f, l): (usize, usize)| c.x() < body[l].1 && c.rt() > body[f].0;
+            let own: Vec<usize> = (0..p.cells.len()).filter(|&j| over(&p.cells[j], (f, l))).collect();
+            let [j] = own[..] else { return None };
+            let c = &p.cells[j];
+            if p.titles[j] || !c.has_boxes() || !head_like(c) || groups.iter().filter(|&&g| over(c, g)).count() != 1 {
+                return None;
+            }
+            let lh = py::max_of(c.r().boxes.iter().map(|b| b.lh()));
+            let near = |a: f64, b: f64| (a - b).abs() <= lh / 2.0;
+            let ruled = rule_between(c, &placed_cells[n + 1], horizontals)
+                .is_some_and(|(a, b)| a <= (body[f].0 + body[f].1) / 2.0 && (body[l].0 + body[l].1) / 2.0 <= b);
+            let headed_above = n > 0 && placed_cells[n - 1].iter().any(|d| over(d, (f, l)) && centred_on(d.x(), d.rt(), f, l, &g_, &body)
+                && rule_between(d, &placed_cells[n], horizontals).is_some());
+            let of_one = placed_cells[n + 1].iter().filter(|d| over(d, (f, l)))
+                .any(|d| near(c.x(), d.x()) || near(c.rt(), d.rt()) || ((c.x() + c.rt()) - (d.x() + d.rt())).abs() <= lh);
+            (!headed_above && (ruled || !of_one)).then_some(j)
+        };
+        // whether the cells of row n over the groups are all upper lines of the names under them (line_of)
+        let lines = |n: usize| {
+            let own: Vec<&Blk> = placed_cells[n].iter().filter(|c| groups.iter().any(|&(f, l)| c.x() < body[l].1 && c.rt() > body[f].0)).collect();
+            !own.is_empty() && own.iter().all(|c| line_of(c, &placed_cells[n + 1], horizontals).is_some())
+        };
+        // the row of the groups' heads: the one over the row that repeats, or, over rows of upper lines alone, one that
+        // has a head for each group, none of them an upper line itself (»2013« over »Weighted-Average« over »Exercise
+        // Price«, beside »Shares«)
+        let whole = |n: usize, g: (usize, usize)| head_of(n, g).is_some_and(|j| line_of(&placed[n].cells[j], &placed_cells[n + 1], horizontals).is_none());
+        let r = (0..i - 1).rev().take_while(|&n| lines(n + 1)).find(|&n| groups.iter().all(|&g| whole(n, g))).unwrap_or(i - 1);
+        let one_each = r == i - 1 && groups.iter().all(|&g| head_of(r, g).or_else(|| beside(r, g)).is_some());
+        let heads: Vec<(usize, usize, usize)> = groups.iter().filter_map(|&(f, l)| {
+            head_of(r, (f, l)).or_else(|| if one_each { beside(r, (f, l)) } else { None }).map(|j| (j, f, l))
+        }).filter(|&(j, f, l)| {
+            let c = &placed[r].cells[j];
+            // the upper line of a heading in the row under it, not the heading of the group: it is centred on that heading,
+            // which is not the middle one of the group, and not on the group, "United" over "States" beside "Int'l", or a
+            // cell in the row over it lines up with the group already
+            let lh = py::max_of(c.r().boxes.iter().map(|b| b.lh()));
+            let off = |a: f64, b: f64| ((c.x() + c.rt()) / 2.0 - (a + b) / 2.0).abs();
+            let row: Vec<&Blk> = placed_cells[r + 1].iter().filter(|e| e.x() < body[l].1 && e.rt() > body[f].0).collect();
+            let of_group = if row.is_empty() { 0.0 } else { off(py::min_of(row.iter().map(|e| e.x())), py::max_of(row.iter().map(|e| e.rt()))) };
+            let words = !years(&cell_text(c)) && !dated(&cell_text(c)) && rule_between(c, &placed_cells[r + 1], horizontals).is_none();
+            let line = r == i - 1 && (words && row.iter().enumerate().any(|(q, d)| 2 * q + 1 != row.len() && off(d.x(), d.rt()) <= lh / 2.0 && off(d.x(), d.rt()) + EDGE_NOISE * lh < of_group)
+                || line_of(c, &placed_cells[i], horizontals).is_some() && r > 0 && placed_cells[r - 1].iter().any(|d| {
+                    let rest: Vec<Blk> = placed_cells[r - 1].iter().filter(|e| !identical(Some(*e), Some(d))).cloned().collect();
+                    d.x() < body[l].1 && d.rt() > body[f].0 && lines_up(d, f, l, &rest, &g_, &body, horizontals, &placed_cells[r])
+                }));
+            // the heading has a rule or a fill of its own that covers a column beside the group as well: "December 31, 2010"
+            // over the period, the cost and the amortization, where the cost and the amortization of 2009 follow
+            let own = placed[r].boxes[j];
+            let wider = own != (c.x(), c.rt()) && (0..ng + 1).any(|m| {
+                let mid = (body[m].0 + body[m].1) / 2.0;
+                (m < f || m > l) && !signs[m] && !marks[m] && own.0 <= mid && mid <= own.1
+            });
+            // a rule between the cell and the row under it covers fewer columns than the group: the cell is the heading of
+            // those, "Unrealized" over "Gains | Losses" between "Amortized Cost" and "Fair Value"
+            let short = rule_between(c, &placed_cells[r + 1], horizontals).is_some_and(|(a, b)| a > (body[f].0 + body[f].1) / 2.0 || b < (body[l].0 + body[l].1) / 2.0);
+            !line && !short && !wider && !headed.iter().any(|&(n, a, b)| n == r && a <= f && l <= b)
+        }).collect();
+        if r < i - 1 {
+            headed.extend(heads.iter().map(|&(_, f, l)| (r, f, l)));
+        }
+        for (j, f, l) in heads {
+            // the heading, and the lines of the same heading in the rows over it: "Year Ended" over "December 31,"
+            let (mut n, mut j) = (r, j);
+            loop {
+                let p = &mut placed[n];
+                (p.ks[j], p.boxes[j]) = (f, (body[f].0, body[l].1));
+                texts[n] = fields_of(&p.cells, &p.ks, &g_);
+                let own = p.cells[j].clone();
+                let Some(up) = n.checked_sub(1).and_then(|m| {
+                    let line = |c: &Blk| line_of(c, &placed_cells[n], horizontals).is_some_and(|d| identical(Some(d), Some(&own)));
+                    placed[m].cells.iter().position(|c| c.has_boxes() && !cell_text(c).is_empty() && line(c)).filter(|&q| !placed[m].titles[q])
+                }) else { break };
+                (n, j) = (n - 1, up);
+            }
+        }
     }
     // the head of a run of the row under it (run_headed), from the bottom up, covers the run's columns: from the column
     // the run's first cell stands in to the one its last cell's box ends in, between the dividers - where it has no box
@@ -1432,14 +1656,8 @@ fn table_fields(t: &Tb, verticals: &[Rule], horizontals: &[Rule], fills: &[FillB
                 continue;
             }
             let others: Vec<Blk> = p.cells.iter().filter(|d| !identical(Some(*d), Some(&c)) && !cell_text(d).is_empty()).cloned().collect();
-            // the rule right under the head, also where it goes on under the heads beside it - the pieces under two
-            // groups' heads drawn as one rule
-            let bound = {
-                let lh = py::max_of(c.r().boxes.iter().map(|b| b.lh()));
-                let (bottom, x, r) = (c.bottom(), c.x(), c.rt());
-                py::max_by_key(horizontals.iter().filter(|&&(y, a, b)| bottom - lh < y && y < bottom && overlaps(a, b, x, r)).copied(), |r| *r)
-                    .map(|(_, a, b)| (a, b))
-            };
+            // the rule between the heading and the row under it, also where the rule goes on under the headings beside it
+            let bound = rule_between(&c, &cells_under, horizontals);
             // a line alone in the table's top row, centred on all the columns right of the labels' column, heads them
             // all (as a line alone in its row is placed below), not a run of them centred on it as well: »% Change«,
             // »2006« and »% Change« under »Year Ended December 31«, centred on the five columns from 2007 to 2005. A
@@ -1453,7 +1671,12 @@ fn table_fields(t: &Tb, verticals: &[Rule], horizontals: &[Rule], fills: &[FillB
                 let lh = py::max_of(c.r().boxes.iter().map(|b| b.lh()));
                 let (a, b) = (body[(labels + 1).min(ng)].0, body[ng].1);
                 let (first, last) = ((body[(labels + 1).min(ng)].0 + body[(labels + 1).min(ng)].1) / 2.0, (body[ng].0 + body[ng].1) / 2.0);
-                top && others.is_empty() && labels < ng && ((c.x() + c.rt()) / 2.0 - (a + b) / 2.0).abs() <= lh
+                let centred = |a: f64, b: f64| ((c.x() + c.rt()) / 2.0 - (a + b) / 2.0).abs() <= lh;
+                // the headings under it, if each column has one
+                let row: Vec<&(Blk, usize, G2)> = under.iter().filter(|u| u.1 > labels).collect();
+                let every = (labels + 1..ng + 1).filter(|&m| !signs[m] && !marks[m]).all(|m| row.iter().any(|u| u.1 == m || u.1 + 1 == m && signs[u.1]));
+                let on_row = row.len() >= 2 && every && centred(row[0].0.x(), row[row.len() - 1].0.rt());
+                top && others.is_empty() && labels < ng && (centred(a, b) || on_row)
                     && match bound { Some((ra, rb)) => ra <= first && last <= rb, None => !upper_line(&c, &cells_under, horizontals, WIDE) }
             };
             if all_columns {
@@ -1485,23 +1708,47 @@ fn table_fields(t: &Tb, verticals: &[Rule], horizontals: &[Rule], fills: &[FillB
         let c = placed[n].cells[j].clone();
         let k = placed[n].ks[j];
         let lh = py::max_of(c.r().boxes.iter().map(|b| b.lh()));
-        if placed[n].titles[j] || k == 0 || c.r().set_in.is_some() || marks_only(&cell_text(&c)) || placed[n].boxes[j] != (c.x(), c.rt())
-            || edges[k].is_some_and(|e| set_at(std::slice::from_ref(&c), e, lh))
-            || starts[k].is_some_and(|s| c.r().boxes.iter().all(|b| (b.x() - s).abs() <= EDGE_NOISE * lh)) {
+        // a box over the line's one column, or over it and columns of currency signs (run_headed), says no more than the
+        // line does
+        let bx = placed[n].boxes[j];
+        let one = bx == (body[k].0, bx.1) && (k..ng + 1).any(|m| bx.1 == body[m].1 && (k..m + 1).filter(|&i| !signs[i]).count() == 1);
+        if placed[n].titles[j] || k == 0 || c.r().set_in.is_some() || marks_only(&cell_text(&c)) || bx != (c.x(), c.rt()) && !one {
             continue;
         }
-        let mut over: Vec<(Blk, usize, G2)> = texted(&placed[o]).into_iter().map(|q| (placed[o].cells[q].clone(), placed[o].ks[q], placed[o].boxes[q])).collect();
-        over.sort_by(|a, b| a.0.x().partial_cmp(&b.0.x()).unwrap_or(std::cmp::Ordering::Equal));
+        let at_edge = edges[k].is_some_and(|e| set_at(std::slice::from_ref(&c), e, lh))
+            || starts[k].is_some_and(|s| c.r().boxes.iter().all(|b| (b.x() - s).abs() <= EDGE_NOISE * lh));
         // a rule that ends in the gutter does not reach the column after it
-        let ends: Vec<usize> = over.iter().map(|(_, kq, b)| (*kq..=dividers.iter().filter(|&&x| x < b.1).count().max(*kq)).rev().find(|&k| k == *kq || body[k].0 < b.1).unwrap_or(*kq)).collect();
+        let end = |kq: usize, b: G2| (kq..=dividers.iter().filter(|&&x| x < b.1).count().max(kq)).rev().find(|&k| k == kq || body[k].0 < b.1).unwrap_or(kq);
+        let cells_in = |i: usize| -> Vec<(Blk, usize, G2)> { texted(&placed[i]).into_iter().map(|q| (placed[i].cells[q].clone(), placed[i].ks[q], placed[i].boxes[q])).collect() };
+        // what stands over each column: the cells of the row over the line and, over the columns it has no cell in, those
+        // of the rows over that one, as long as no row has an amount: »2006« beside »As Restated« under »2005« and under
+        // »2004«. A cell over a column that has one already is left out
+        let no_values = |cs: &[(Blk, usize, G2)]| cs.iter().all(|(d, _, _)| { let t = cell_text(d); !amount(&t) || years(&t) });
+        let mut over = cells_in(o);
+        if no_values(&over) {
+            for i in (0..o).rev() {
+                let upper = cells_in(i);
+                if !no_values(&upper) {
+                    break;
+                }
+                let free: Vec<(Blk, usize, G2)> = upper.into_iter().filter(|(_, ku, bu)| over.iter().all(|(_, kq, bq)| end(*ku, *bu) < *kq || end(*kq, *bq) < *ku)).collect();
+                over.extend(free);
+            }
+        }
+        over.sort_by(|a, b| a.0.x().partial_cmp(&b.0.x()).unwrap_or(std::cmp::Ordering::Equal));
+        let ends: Vec<usize> = over.iter().map(|(_, kq, b)| end(*kq, *b)).collect();
         let under: Vec<Blk> = (n + 1..placed.len()).map(|i| texted(&placed[i]).into_iter().map(|q| placed[i].cells[q].clone()).collect::<Vec<_>>())
             .find(|r| !r.is_empty()).unwrap_or_default();
         // under the line, the columns have a value a unit can be of: no date, no years and no percentage
         let measured = |a: usize, b: usize| {
             let texts: Vec<String> = placed[n + 1..].iter().flat_map(|p| texted(p).into_iter().filter(|&q| a <= p.ks[q] && p.ks[q] <= b).map(|q| cell_text(&p.cells[q])).collect::<Vec<_>>()).collect();
-            texts.iter().any(|t| valued(t) && !t.contains('%') && !years(t) && !dated(t))
+            texts.iter().any(|t| valued(t) && !t.contains('%') && !years(&without_note(t)) && !dated(&without_note(t)))
         };
-        if let Some((kf, kl)) = lone_under(&c, &over, &under, &ends, &body, &drawn, horizontals, &measured) {
+        // the rules drawn down a gutter at the height of the line or of the cells over it
+        let (h, ho) = (cells_height(std::slice::from_ref(&c)), cells_height(&over.iter().map(|d| d.0.clone()).collect::<Vec<_>>()));
+        let (low, high) = (py::min(h.0, ho.0), py::max(h.1, ho.1));
+        let walls: Vec<bool> = g_.iter().map(|&(lo, hi)| verticals.iter().any(|&(x, a, b)| lo <= x && x <= hi && overlaps(a, b, low, high))).collect();
+        if let Some((kf, kl)) = lone_under(&c, &over, &under, &ends, &body, (&walls, &signs), horizontals, &measured, at_edge) {
             let bx = (if kf > 0 { body[kf].0 } else { x0 }, if kl < ng { body[kl].1 } else { x1 });
             let p = &mut placed[n];
             if to_rule(j, kf, bx, &mut p.ks, &mut p.boxes) {
@@ -1644,12 +1891,210 @@ fn table_fields(t: &Tb, verticals: &[Rule], horizontals: &[Rule], fills: &[FillB
             }
         }
     }
+    // the upper line of the name of one column (line_of) heads that column alone, as the line under it does: »North«
+    // over »America«, beside »International«, »exercise« over »price«, which were centred on two columns of the body as
+    // well. The rows over the first row with an amount are read so from the bottom up, for a column with an amount in it.
+    // A line keeps the columns it has where the line under it covers several (»Pension« over »Plan Benefits«), and where
+    // it is centred on a run of the heads under it
+    let holds = |at: &IndexMap<usize, (Vec<Blk>, G2)>| at.values().any(|(cs, _)| cs.iter().any(value));
+    let first_amount = cells_at.iter().position(holds).unwrap_or(0);
+    for n in (0..first_amount).rev() {
+        let Some(r) = (n + 1..first_amount).find(|&r| !cells_at[r].is_empty()) else { continue };
+        let under_row: Vec<(Blk, usize)> = cells_at[r].iter().flat_map(|(&k, (cs, _))| cs.iter().map(move |c| (c.clone(), k))).collect();
+        let under_row = py::sorted_by_key(under_row, |u| u.0.x());
+        let cells: Vec<Blk> = under_row.iter().map(|u| u.0.clone()).collect();
+        for (&k, (cs, bx)) in &cells_at[n] {
+            let own_box = *bx == (py::min_of(cs.iter().map(|c| c.x())), py::max_of(cs.iter().map(|c| c.rt())));
+            if k <= labels || k >= ng || cs.len() != 1 || !own_box || !texts[n][k].truthy() || texts[n][k + 1] != Field::Left || texts[r][k] == Field::Up {
+                continue;
+            }
+            let m = (k + 1..ng + 1).take_while(|&j| texts[n][j] == Field::Left).last().unwrap_or(k);
+            let Some(d) = line_of(&cs[0], &cells, horizontals) else { continue };
+            let Some(kd) = under_row.iter().find(|u| identical(Some(&u.0), Some(d))).map(|u| u.1) else { continue };
+            // the columns the line under it covers: one column, and columns of currency signs. Each end of the upper line
+            // stands within their dividers or over the text of the lower one
+            let md = (kd + 1..ng + 1).take_while(|&j| texts[r][j] == Field::Left).last().unwrap_or(kd);
+            let one = texts[r][kd].truthy() && (kd..=md).filter(|&j| !signs[j]).count() == 1;
+            let within = (kd == 0 || py::min(dividers[kd - 1], d.x()) <= bx.0) && (md == ng || bx.1 <= py::max(dividers[md], d.rt()));
+            let valued = cells_at[r + 1..].iter().any(|at| (kd..=md).any(|j| at.get(&j).is_some_and(|(cs, _)| cs.iter().any(value))));
+            if (kd, md) == (k, m) || kd < k || m < md || !one || !within || !valued || !centred_runs(&cs[0], &cells).is_empty() {
+                continue;
+            }
+            let name = std::mem::replace(&mut texts[n][k], Field::Text(String::new()));
+            for j in k + 1..m + 1 {
+                texts[n][j] = if kd < j && j <= md { Field::Left } else { Field::Text(String::new()) };
+            }
+            texts[n][kd] = name;
+        }
+    }
     // a row without text is only the tail of a hyphenation
     (texts.into_iter().map(|fields| if fields.iter().any(|f| f.truthy()) { Some(fields) } else { None }).collect(), used_things)
 }
 
 /// Line distances, in line heights, are told apart at a tenth: the page's line spacing is measured so (spacing_of)
 const SPACING_STEP: f64 = 0.1;
+
+/// A number with no dash after it: »2015 –« over »2016« is the first line of a range.
+fn number_alone(t: &str) -> bool {
+    let t = crate::heads::plain(t);
+    crate::heads::number(&t) && !t.trim_end().ends_with(|c| unicode::category(c) == "Pd")
+}
+
+/// The position of one piece of text of a table row: its left and right edge, its baseline and its line height.
+struct TextPosition {
+    left: f64,
+    right: f64,
+    baseline: f64,
+    line_height: f64,
+}
+
+/// The positions of the texts of a table row, by column. Where the row has as many blocks as texts, both are in the
+/// same order from left to right, and a text has the positions of its block. Otherwise one block can hold the text of
+/// several columns (»2018 2017« over two columns), or several blocks the text of one. The words of the blocks are then
+/// assigned to the texts from left to right. Returns None where the blocks and the texts do not have the same words.
+fn text_positions(row: &Rw, fields: &[Field]) -> Option<HashMap<usize, Vec<TextPosition>>> {
+    let blocks: Vec<Blk> = row.r().cells.iter().filter(|c| c.has_boxes() && !cell_text(c).is_empty()).cloned().collect();
+    let texts: Vec<(usize, &String)> = fields.iter().enumerate().filter_map(|(m, f)| match f { Field::Text(t) if !t.is_empty() => Some((m, t)), _ => None }).collect();
+    if blocks.len() == texts.len() {
+        let at = |c: &Blk| c.r().boxes.iter().map(|b| TextPosition { left: b.x(), right: b.rt(), baseline: b.baseline(), line_height: b.lh() }).collect();
+        return Some(texts.iter().map(|t| t.0).zip(py::sorted_by_key(blocks, |c| c.x()).iter().map(at)).collect());
+    }
+    let mut words: Vec<(String, TextPosition)> = blocks.iter().flat_map(|c| c.r().boxes.iter().flat_map(|b| b.r().words.clone()).collect::<Vec<_>>())
+        .map(|w| { let w = w.r(); (w.text.trim().to_string(), TextPosition { left: w.x, right: w.r, baseline: w.y, line_height: w.lh }) }).filter(|w| !w.0.is_empty()).collect();
+    words.sort_by(|a, b| a.1.left.total_cmp(&b.1.left));
+    let mut out = HashMap::default();
+    for (m, t) in texts {
+        let mut own = vec![];
+        for word in crate::heads::plain(t).split_whitespace() {
+            own.push(words.remove(words.iter().position(|w| w.0 == word)?).1);
+        }
+        out.insert(m, own);
+    }
+    words.is_empty().then_some(out)
+}
+
+/// Joins the lines of a column heading into one cell where another cell of their rows covers several columns. head_lines
+/// leaves such rows as they are: »Thousands of« over »U.S. dollars« beside »Millions of yen« over three columns, and
+/// »Valuation« over »gains (losses)« beside »Contract amount« over two. Two cells are lines of one column heading where
+///
+///   - their rows are header rows (head_rows) next to each other, and one of the rows has a cell over several columns,
+///   - they cover the same columns, and not the first column,
+///   - one stands over the other on the page, and the lower one is at most WIDE line heights under the upper one, and
+///   - no rule that shows on the page lies between them.
+///
+/// The upper one is a heading of its own, over the cells under it, where
+///
+///   - it is a number, as a year over a unit is,
+///   - it is underlined and the lower one is not,
+///   - it is centred on several cells of the lower row, with no other cell of its line over them, or
+///   - the lower one is a number beside another one that no cell stands over: »Stock Options« over the middle one of
+///     three years.
+///
+/// Where each cell of the upper row is the first line of such a heading, the two rows become one. Otherwise, where the
+/// upper row has a cell over several columns with several cells under it, the column heading is one cell over both rows.
+pub fn column_headings_joined(rows: Vec<(Rw, Vec<Field>)>, joinable: &[bool], horizontals: &[Rule], shown_across: &[Rule]) -> Vec<(Rw, Vec<Field>)> {
+    let width = rows.first().map_or(0, |r| r.1.len());
+    let covers = |f: &[Field], m: usize| (m + 1..f.len()).take_while(|&j| f[j] == Field::Left).last().unwrap_or(m);
+    let filled = |f: &[Field]| -> Vec<usize> { (0..f.len()).filter(|&m| f[m].truthy()).collect() };
+    if width < 3 || rows.iter().any(|r| r.1.len() != width) || !rows.iter().any(|r| r.1.contains(&Field::Left)) {
+        return rows;
+    }
+    let heads: HashSet<usize> = crate::heads::head_rows(&rows, horizontals).into_iter().collect();
+    let mut positions: Vec<HashMap<usize, Vec<TextPosition>>> = rows.iter().enumerate().map(|(k, (row, f))| {
+        let of_row = if heads.contains(&k) { text_positions(row, f) } else { None };
+        of_row.unwrap_or_default()
+    }).collect();
+    let mut rows: Vec<Option<(Rw, Vec<Field>)>> = rows.into_iter().map(Some).collect();
+    let extent = |b: &[TextPosition]| (py::min_of(b.iter().map(|x| x.left)), py::max_of(b.iter().map(|x| x.right)));
+    for k in (1..rows.len()).rev() {
+        let j = k - 1;
+        if !heads.contains(&j) || !heads.contains(&k) || joinable.get(j) != Some(&true) || joinable.get(k) != Some(&true) {
+            continue;
+        }
+        let (Some((over, fj)), Some((under, fk))) = (rows[j].clone(), rows[k].clone()) else { continue };
+        if !fj.contains(&Field::Left) && !fk.contains(&Field::Left) || fj.contains(&Field::Up) || positions[j].is_empty() || positions[k].is_empty() {
+            continue;
+        }
+        let lines = |m: usize| -> bool {
+            let (Some(a), Some(b)) = (positions[j].get(&m), positions[k].get(&m)) else { return false };
+            let ((a0, a1), (b0, b1)) = (extent(a), extent(b));
+            let lh = py::median(a.iter().map(|x| x.line_height));
+            let (foot, top) = (py::min_of(a.iter().map(|x| x.baseline)), py::max_of(b.iter().map(|x| x.baseline)));
+            let run = || {
+                let mut cells: Vec<(f64, f64)> = positions[k].values().map(|b| extent(b)).collect();
+                cells.sort_by(|p, q| p.0.total_cmp(&q.0));
+                // a cell whose lowest baseline is half a line height or more over this one's top line is of another row
+                // on the page
+                let level = |c: &[TextPosition]| py::min_of(c.iter().map(|x| x.baseline)) < py::max_of(a.iter().map(|x| x.baseline)) + lh / 2.0;
+                let clear = |x0: f64, x1: f64| !positions[j].iter().any(|(&i, c)| i != m && level(c) && overlaps(extent(c).0, extent(c).1, x0, x1));
+                (0..cells.len()).any(|f| (f + 1..cells.len()).any(|l| {
+                    let (x0, x1) = (cells[f].0, py::max_of(cells[f..=l].iter().map(|c| c.1)));
+                    ((x0 + x1 - a0 - a1) / 2.0).abs() <= lh / 2.0 && clear(x0, x1)
+                }))
+            };
+            let (Field::Text(first), Field::Text(second)) = (&fj[m], &fk[m]) else { return false };
+            // a heading over one of several numbers, such as years, with nothing over the number before or after it
+            let several = || {
+                let next = [(1..m).rev().find(|&i| fk[i].truthy()), (m + 1..width).find(|&i| fk[i].truthy())];
+                number_alone(second) && !crate::heads::plain(first).trim_end().ends_with(|c| unicode::category(c) == "Pd") && next.into_iter().flatten().any(|i| {
+                    matches!(&fk[i], Field::Text(t) if number_alone(t)) && !filled(&fj).iter().any(|&u| u <= i && i <= covers(&fj, u))
+                })
+            };
+            // the whole of the text is underlined
+            let underlined = |t: &str| {
+                let mut of_line = false;
+                let mut parts = t.split_inclusive('>').flat_map(|p| p.split_once('<').map_or(vec![p.to_string()], |(a, b)| vec![a.to_string(), format!("<{b}")]));
+                !t.is_empty() && parts.all(|p| match p.as_str() {
+                    "<u>" => { of_line = true; true }
+                    "</u>" => { of_line = false; true }
+                    p => p.starts_with('<') || p.trim().is_empty() || of_line,
+                })
+            };
+            m > 0 && !(underlined(first) && !underlined(second)) && !several() && covers(&fj, m) == covers(&fk, m) && overlaps(a0, a1, b0, b1) && top < foot && foot - top <= WIDE * lh
+                && !number_alone(first)
+                && !shown_across.iter().any(|r| top < r.0 && r.0 < foot && overlaps(r.1, r.2, py::min(a0, b0), py::max(a1, b1)))
+                && !run()
+        };
+        let upper = filled(&fj);
+        let joined: Vec<usize> = upper.iter().copied().filter(|&m| lines(m)).collect();
+        // a cell over several columns with cells of the lower row under it
+        let group = upper.iter().any(|&m| covers(&fj, m) > m && filled(&fk).iter().filter(|&&i| m <= i && i <= covers(&fj, m)).count() > 1);
+        let whole = joined.len() == upper.len();
+        if joined.is_empty() || !whole && !group {
+            continue;
+        }
+        let (mut fj, mut fk) = (fj, fk);
+        for &m in &joined {
+            let (Field::Text(a), Field::Text(b)) = (&fj[m], &fk[m]) else { continue };
+            let heading = Field::Text(format!("{a}<br>{b}"));
+            // the boxes of the lines are one cell's, for a line over them
+            let (from, to) = if whole { (j, k) } else { (k, j) };
+            let more = positions[from].remove(&m).unwrap_or_default();
+            positions[to].entry(m).or_default().extend(more);
+            if whole {
+                fk[m] = heading;
+            } else {
+                fj[m] = heading;
+                fk[m] = Field::Up;
+            }
+        }
+        if whole {
+            // an empty cell of the upper row that goes on in the lower one is the lower one's now
+            for m in (0..width).filter(|&m| fk[m] == Field::Up).collect::<Vec<_>>() {
+                fk[m] = fj[m].clone();
+            }
+            // the row over takes its place, for the rows over it in their turn
+            let cells: Vec<Blk> = over.r().cells.iter().chain(under.r().cells.iter()).cloned().collect();
+            rows[j] = Some((Row::new(cells), fk));
+            positions[j] = std::mem::take(&mut positions[k]);
+            rows[k] = None;
+        } else {
+            rows[j] = Some((over, fj));
+            rows[k] = Some((under, fk));
+        }
+    }
+    rows.into_iter().flatten().collect()
+}
 
 /// The lines of a table's head over its rule are one row (look for signals that put the lines of one row together):
 /// each column's lines one cell, top to bottom, a line break between them. The head's rule is drawn under each cell of
@@ -1709,7 +2154,7 @@ pub fn head_lines(rows: Vec<(Rw, Vec<Field>)>, joinable: &[bool], horizontals: &
     let spanned = |k: usize| rows[k].1.iter().any(|f| matches!(f, Field::Left | Field::Up));
     let filled = |k: usize| -> Vec<bool> { rows[k].1.iter().map(|f| f.truthy()).collect() };
     let numbers = |k: usize| -> Vec<bool> {
-        rows[k].1.iter().map(|f| matches!(f, Field::Text(t) if crate::heads::number(&crate::heads::plain(t)))).collect()
+        rows[k].1.iter().map(|f| matches!(f, Field::Text(t) if number_alone(t))).collect()
     };
     let heads: HashSet<usize> = crate::heads::head_rows(&rows, horizontals).into_iter().collect();
     let texts = |k: usize| -> Vec<Blk> { rows[k].0.r().cells.iter().filter(|c| c.has_boxes() && !cell_text(c).is_empty()).cloned().collect() };
@@ -1879,10 +2324,16 @@ fn amount(t: &str) -> bool {
 
 /// The cell is a value (amount), be it a dash with its currency or an amount with a note after it: »$—«, »9,540 (a)«.
 fn valued(t: &str) -> bool {
+    let value = |t: &str| amount(t.trim_start_matches(|c: char| c.is_whitespace() || unicode::category(c) == "Sc"));
+    value(&bare(t)) || value(&without_note(t))
+}
+
+/// A cell's text (bare) without the mark of a note after it, one or two characters in parentheses: »9,540« of
+/// »9,540 (a)«, »2023« of »2023 (b)«. Parentheses with nothing before them, a negative number's, stay: »(12)«.
+fn without_note(t: &str) -> String {
     let b = bare(t);
-    let b = b.trim_start_matches(|c: char| c.is_whitespace() || unicode::category(c) == "Sc");
     let note = b.strip_suffix(')').and_then(|b| b.rfind('(').map(|at| (&b[..at], &b[at + 1..])));
-    amount(b) || note.is_some_and(|(value, mark)| mark.chars().count() <= 2 && amount(value))
+    note.filter(|(text, mark)| !text.trim().is_empty() && (1..=2).contains(&mark.chars().count())).map_or(b.as_str(), |(text, _)| text.trim_end()).to_string()
 }
 
 /// A currency is the unit of the value it is set with, and says nothing alone: a column of a table whose own
@@ -2255,6 +2706,89 @@ fn drawn_heads(out: &mut Vec<Part>, t: &Tb, after: &[Blk], horizontals: &[Rule])
     tw.rows = std::iter::once(row).chain(rows).collect();
 }
 
+/// x glyph height: the greatest distance from a table up to a line that has a heading over each of its value columns.
+/// In the test documents such lines belong to the table at distances up to 3.1. From 3.6 they are page headers.
+const HEADER_GAP: f64 = 3.5;
+
+/// The gutters the rows have in common, from the left. Each row's gutters are merged with those of the rows that have
+/// more cells.
+pub fn common_gutters(rows: &[Rw]) -> Vec<G2> {
+    let mut gutters: Vec<G2> = vec![];
+    for r in py::sorted_by_key(rows.iter().cloned(), |r| -(r.r().cells.len() as i64)) {
+        let gs: Vec<G2> = r.r().gutters().into_iter().filter(|&(lo, hi)| lo < hi).collect();
+        gutters = merge(&gutters, &gs);
+    }
+    gutters.sort_by(|p, q| p.partial_cmp(q).unwrap_or(std::cmp::Ordering::Equal));
+    gutters
+}
+
+/// Returns whether a row of cells above a table is a line of running text with wide spaces, for example in a justified
+/// paragraph, and not a row of column headings. It has more words than the table has columns, and the gaps between its
+/// cells are at most EDGE_NOISE glyph heights wider than the median gap between the words inside the cells. The number
+/// of words is needed because several headings can be in one cell with equal gaps: »2008 2007 2006« in a row of years.
+fn evenly_spaced(cells: &[Blk], columns: usize) -> bool {
+    let lines: Vec<Bx> = cells.iter().flat_map(|c| c.r().boxes.clone()).collect();
+    if lines.iter().map(|x| x.r().words.len()).sum::<usize>() <= columns {
+        return false;
+    }
+    let inside: Vec<f64> = lines.iter().flat_map(|x| {
+        let words = x.r().words.clone();
+        words.windows(2).map(|w| w[1].r().x - w[0].r().r).collect::<Vec<_>>()
+    }).collect();
+    let height = py::max_of(lines.iter().map(|x| x.lh()));
+    !inside.is_empty() && cells.windows(2).all(|c| c[1].x() - c[0].rt() <= py::median(inside.iter().copied()) + EDGE_NOISE * height)
+}
+
+/// Returns the rows as a part: a block, a row or a table. `passes` is the field of that name of a table.
+fn part_of(rows: &[Rw], passes: bool) -> Part {
+    match rows {
+        [r] if r.r().cells.len() == 1 => Part::Block(r.r().cells[0].clone()),
+        [r] => Part::Row(r.clone()),
+        _ => {
+            let t = Table::of(rows[0].clone(), passes);
+            for r in &rows[1..] {
+                t.w().add(r.clone());
+            }
+            Part::Table(t)
+        }
+    }
+}
+
+/// Returns the blocks of a row or a table that are to the right of the first column of the table below it, when the two
+/// have the same columns. Returns no blocks otherwise. `values` holds the horizontal extents of the lower table's value
+/// columns, and `edge` is the gutter after its first column. The columns are the same when there are equally many to
+/// the right of `edge` and each is nearer to the value column with the same number than to any other.
+///
+/// The columns are compared, and not the single blocks, because a block of a header does not always overlap the values
+/// it belongs to: »2011« over four columns is in the gap between the second and the third, and »Gross«, the first line
+/// of »Gross / Amounts / Offset in the«, is beside the narrow values below it.
+fn blocks_over_same_columns(part: &Part, values: &[G2], edge: G2) -> Vec<Blk> {
+    let rows: Vec<Rw> = match part {
+        Part::Row(r) => vec![r.clone()],
+        Part::Table(t) if !t.r().slots.as_ref().is_some_and(|s| !s.is_empty()) => t.r().rows.clone(),
+        _ => vec![],
+    };
+    let blocks: Vec<Blk> = rows.iter().flat_map(|r| r.r().cells.clone()).collect();
+    if values.len() < 2 || blocks.is_empty() || !blocks.iter().all(|b| b.has_boxes()) {
+        return vec![];
+    }
+    let gutters = common_gutters(&rows);
+    // the horizontal extent of each column's blocks, without the blocks that span a gutter
+    let columns: Vec<G2> = (0..gutters.len() + 1).filter_map(|m| {
+        let (lo, hi) = (if m > 0 { gutters[m - 1].1 } else { f64::NEG_INFINITY }, gutters.get(m).map_or(f64::INFINITY, |g| g.0));
+        let own: Vec<&Blk> = blocks.iter().filter(|b| lo <= b.x() && b.rt() <= hi).collect();
+        (!own.is_empty()).then(|| (py::min_of(own.iter().map(|b| b.x())), py::max_of(own.iter().map(|b| b.rt()))))
+    }).filter(|c| c.0 > edge.0).collect();
+    let gap = |c: &G2, v: &G2| py::max(py::max(v.0 - c.1, c.0 - v.1), 0.0);
+    // a column to the right of the lower table is not one of its columns: »Retiree Medical« over the years of a header
+    // whose other years were read as a table of three columns
+    let right = values[values.len() - 1].1;
+    let same = columns.len() == values.len() && columns.iter().all(|c| c.0 < right) && columns.iter().enumerate().all(|(i, c)| {
+        values.iter().enumerate().all(|(j, v)| i == j || gap(c, &values[i]) < gap(c, v))
+    });
+    if same { blocks.into_iter().filter(|b| b.x() > edge.0).collect() } else { vec![] }
+}
+
 /// The parts with each table's head in it. A table's columns are known when its rows are read, and not before, so
 /// its head is found from the table, upwards: the lines right over it that stand over its columns and name them.
 ///
@@ -2263,15 +2797,21 @@ fn drawn_heads(out: &mut Vec<Part>, t: &Tb, after: &[Blk], horizontals: &[Rule])
 /// right of the first, and over several it stands centred on them, within WIDE times its height, or centred on all the
 /// columns right of the first, within its height. Or it stands in the
 /// first column, with a line over the other columns over it, or beside it where those are words: it names that
-/// column or the rows under it - numbers beside a line in the first column are a row of values.
+/// column or the rows under it - numbers beside a line in the first column are a row of values. Or, in a table of
+/// figures, it is a heading of the first rows, one line alone at its height with a line over the other columns over it:
+/// »ASSETS« between »2009 2008« and the first row of a balance sheet.
 ///
 /// It is no line of values - digits and no letter, years apart, which name columns; it is set no larger than the
 /// table's largest line; it is no paragraph, whose lines begin at the same place and are not centred on one another;
 /// and no cell's text, which over one column begins where the column's cells begin and is set as they are. Nothing
 /// that is not taken with it stands beside it at its height within the table's width: a line with other text beside
 /// it is that text's. It stands no further over what is under it - a row of the table, a line of the head - than
-/// HALFWAY times the height of the table's lines. Lines side by side in one column have more columns than the table:
-/// from the lowest such line up, nothing is its head. And from the top, a line alone at its height in the table's
+/// HALFWAY times the height of the table's lines, or HEADER_GAP times when it is in or below the lowest line that has a
+/// heading over each value column. For this, the lowest line of a block, »2018 2017«, is split at the
+/// column gaps of the table if it can be. If several headings are side by side over the same column, the lowest line of
+/// them and all lines above it are not part of the header. The exception is two columns that were detected as one, as
+/// they can be if no row has a value in both: »Filed Herewith« with »X« in some rows, and »Form« with »10-Q« in others.
+/// The two headings are used if there is a position between them that no cell crosses. And from the top, a line alone at its height in the table's
 /// middle is the table's title or its caption.
 ///
 /// A list has no head: its markers stand alone in its first column; and a marker alone - a bullet, »a)«, »1.« - is
@@ -2279,7 +2819,15 @@ fn drawn_heads(out: &mut Vec<Part>, t: &Tb, after: &[Blk], horizontals: &[Rule])
 /// own - their middles in different columns, or one of them cut at a gutter - is a row a line, each line judged as a
 /// line of its own; the rows of the head are its levels, each block as many rows up as blocks stand under it. The
 /// table's columns are its rows': where a row would be written otherwise with the head over it than without, the
-/// lines are not its head.
+/// lines are not its head. If the header divides a column in two, each row must have more cells than before and the
+/// same cell contents.
+///
+/// The header can also have been read as the last rows of the table above: »December 31, | 2015 | 2014« below the rows
+/// of another table. This is examined for a numeric table with two value columns or more and no header of its own. If
+/// the last rows of the table above hold only headings, and have one over each value column, the rows of the header
+/// move to this table. Rows with several cells directly below the last value of the table above that are not in the
+/// header stay in that table. The lines between these and the header, as the title »Note 3—PROPERTY AND EQUIPMENT«,
+/// become text between the two tables.
 pub fn heads_over(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fills: &[FillBox]) -> Vec<Part> {
     let mut out: Vec<Part> = vec![];
     let all: Vec<Part> = parts.clone();
@@ -2302,12 +2850,7 @@ pub fn heads_over(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
             }
         };
         let rows: Vec<Rw> = t.r().rows.clone();
-        let mut g_: Vec<G2> = vec![];
-        for r in py::sorted_by_key(rows.iter().cloned(), |r| -(r.r().cells.len() as i64)) {
-            let gs: Vec<G2> = r.r().gutters().into_iter().filter(|&(lo, hi)| lo < hi).collect();
-            g_ = merge(&g_, &gs);
-        }
-        g_.sort_by(|p, q| p.partial_cmp(q).unwrap_or(std::cmp::Ordering::Equal));
+        let g_ = common_gutters(&rows);
         let all: Vec<Blk> = rows.iter().flat_map(|r| r.r().cells.clone()).collect();
         if g_.is_empty() || all.is_empty() {
             out.push(d);
@@ -2348,7 +2891,7 @@ pub fn heads_over(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
         // the first column: a column of currency signs set apart before it is its values', and no column
         let Some(s) = (0..ng).find(|&m| {
             let own: Vec<&Blk> = all.iter().filter(|c| slots[m].0 <= c.x() && c.rt() <= slots[m].1).collect();
-            own.is_empty() || !own.iter().all(|c| currency(&cell_text(c)))
+            own.is_empty() || !own.iter().all(|c| marks_only(&crate::heads::plain(&cell_text(c))))
         }) else {
             out.push(d);
             continue;
@@ -2405,6 +2948,12 @@ pub fn heads_over(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
             let all = whole.is_some_and(|(a, b)| (mid - (a + b) / 2.0).abs() <= h && a <= x && r <= b);
             x > edge.0 && (ms.len() < 2 && r <= x1 + h || off <= WIDE * h || all)
         };
+        // a line over several columns, in the middle of these or of all the columns right of the first, within its height
+        let over_group = |b: &Blk| {
+            let ms = run_of(b.x(), b.rt());
+            let middle = |e: G2| ((b.x() + b.rt()) / 2.0 - (e.0 + e.1) / 2.0).abs() <= lh(b);
+            ms.len() > 1 && (middle((ext[ms[0]].unwrap().0, ext[ms[ms.len() - 1]].unwrap().1)) || whole.is_some_and(middle))
+        };
         // a line in the gutter between two columns, over neither, names the nearer of them where that one has no other text
         // at the line's height over it and the other has: »（23E）«, set left of the narrow numbers 1.0 and 1.1 of its
         // column, beside the »（22A）« that stands over the column before
@@ -2414,6 +2963,17 @@ pub fn heads_over(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
             let headed = |m: usize| texts.iter().any(|o| !identical(Some(o), Some(b)) && level_with(o, b) && ext[m].is_some_and(|e| overlaps(o.x(), o.rt(), e.0, e.1)));
             let (near, far) = if ext[right].unwrap().0 - b.rt() <= b.x() - ext[left].unwrap().1 { (right, left) } else { (left, right) };
             run_of(b.x(), b.rt()).is_empty() && !headed(near) && headed(far)
+        };
+        // a line in the gap between two value columns and centred on the two is a heading over both, unless one of them has
+        // other text over it at the height of the line: »2018« over »Units« and »Average price«
+        let between_two = |b: &Blk| {
+            let columns: Vec<usize> = (s + 1..ng + 1).filter(|&m| vals[m].is_some()).collect();
+            let headed = |m: usize| texts.iter().any(|o| !identical(Some(o), Some(b)) && level_with(o, b) && vals[m].is_some_and(|e| overlaps(o.x(), o.rt(), e.0, e.1)));
+            run_of(b.x(), b.rt()).is_empty() && columns.windows(2).any(|w| {
+                let (l, r) = (vals[w[0]].unwrap(), vals[w[1]].unwrap());
+                l.1 <= b.x() && b.rt() <= r.0 && ((b.x() + b.rt()) / 2.0 - (l.0 + r.1) / 2.0).abs() <= lh(b)
+                    && !headed(w[0]) && !headed(w[1])
+            })
         };
         // where the table ends on the right: its last values, or the rules drawn across all of it, which can go on past
         // them - »Millions of yen« stands over a rule that ends with the rule under »March 31 | 2011 | 2010«
@@ -2429,7 +2989,7 @@ pub fn heads_over(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
         let own_ruled = |b: &Blk| -> Option<G2> {
             let own: HashSet<u64> = b.r().boxes.iter().map(|x| x.id()).collect();
             let beside: Vec<Blk> = texts.iter().filter(|o| !o.r().boxes.iter().all(|x| own.contains(&x.id())) && level_with(o, b)).cloned().collect();
-            rule_under(b, &beside, horizontals).filter(|&(lo, hi)| lo > edge.0 && hi <= drawn_right + lh(b) && !run_of(lo, hi).is_empty())
+            rule_under(b, &beside, horizontals, &[]).filter(|&(lo, hi)| lo > edge.0 && hi <= drawn_right + lh(b) && !run_of(lo, hi).is_empty())
         };
         // a rule is drawn between a text and one under it
         let ruled_between = |o: &Blk, b: &Blk| horizontals.iter().any(|&(y, lo, hi)| b.top() - lh(b) / 2.0 < y && y < o.bottom() + lh(b) / 2.0
@@ -2474,16 +3034,37 @@ pub fn heads_over(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
         // values of another column - »As of December 31, 2012« over two columns ends where »Estimated« under it does
         let set_right = |b: &Blk| b.r().boxes.iter().all(|x| b.rt() - x.rt() <= EDGE_NOISE * x.lh())
             && vals.iter().flatten().filter(|&&(lo, hi)| overlaps(b.x(), b.rt(), lo, hi)).count() < 2;
+        // a line of it is cut at the table's gutters (split_cell): heads of columns of their own on one line
+        let cut_apart = |b: &Blk| b.r().boxes.iter().any(|x| split_cell(&block_of(vec![x.clone()]), &g_, &vals).len() > 1);
+        // a line of it stands in the middle over the values of several columns, and a line under it over one of these, with
+        // a text beside that one over each of the others: »As of December 31,« over 2008 and 2007, in one block with
+        // »2008«. Not where the two lines have one middle: they are a name of one column, wider than its values
+        let over_several = |b: &Blk| {
+            let boxes = &b.r().boxes;
+            let of = |x: f64, r: f64| -> Vec<usize> { (s + 1..ng + 1).filter(|&m| vals[m].is_some_and(|e| overlaps(x, r, e.0, e.1))).collect() };
+            let mid = |x: &Bx| (x.x() + x.rt()) / 2.0;
+            boxes.iter().any(|x| {
+                let ms = of(x.x(), x.rt());
+                let (Some(&f), Some(&l)) = (ms.first(), ms.last()) else { return false };
+                // a column of currency signs right before the first of them is a part of it
+                let begins = if f > s + 1 && vals[f - 1].is_none() { ext[f - 1] } else { None }.or(vals[f]).unwrap().0;
+                f < l && (mid(x) - (begins + vals[l].unwrap().1) / 2.0).abs() <= x.lh() && boxes.iter().any(|y| {
+                    let line = block_of(vec![y.clone()]);
+                    let own = of(y.x(), y.rt());
+                    let named = y.r().words.iter().any(|w| w.r().text.chars().any(unicode::isalnum));
+                    named && y.top() < x.top() && own.len() == 1 && (mid(x) - mid(y)).abs() > x.lh() / 2.0
+                        && ms.iter().all(|m| own.contains(m) || texts.iter().any(|o| o.id() != b.id() && level_with(o, &line) && of(o.x(), o.rt()).contains(m)))
+                })
+            })
+        };
         // its lines stand over columns of their own: one is cut at a gutter, or their middles stand in different columns -
         // not where they are set right-aligned: the middle of »Unrealized«, longer than »Gross« and »Losses«, stands
         // over the currency signs before the values
         let lines_apart = |b: &Blk| {
             let boxes = &b.r().boxes;
-            boxes.iter().any(|x| !set_right(b) && slot_at((x.x() + x.rt()) / 2.0) != slot_at((boxes[0].x() + boxes[0].rt()) / 2.0)
+            over_several(b) || boxes.iter().any(|x| !set_right(b) && slot_at((x.x() + x.rt()) / 2.0) != slot_at((boxes[0].x() + boxes[0].rt()) / 2.0)
                 || split_cell(&block_of(vec![x.clone()]), &g_, &vals).len() > 1)
         };
-        // a line of it is cut at the table's gutters (split_cell): heads of columns of their own on one line
-        let cut_apart = |b: &Blk| b.r().boxes.iter().any(|x| split_cell(&block_of(vec![x.clone()]), &g_, &vals).len() > 1);
         // names side by side: a line that ends past the table, its words apart by wide air that no gutter of the table
         // cuts it at, has a name over no column of the table - »Target Actual Status« over two columns of numbers and a
         // column of drawn squares
@@ -2492,13 +3073,51 @@ pub fn heads_over(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
             let pairs: HashSet<(u64, u64)> = x.words.windows(2).map(|w| (w[0].id(), w[1].id())).collect();
             x.line().r().gaps.iter().any(|g| g.r().wide && !g.r().group && pairs.contains(&(g.r().left.id(), g.r().right.id())))
         }));
+        // the value columns, also those with only dashes
+        let dashes = |m: usize| all.iter().any(|c| slots[m].0 <= c.x() && c.rt() <= slots[m].1 && bare(&cell_text(c)).chars().all(|h| unicode::category(h) == "Pd"));
+        let value_columns: Vec<G2> = (s + 1..ng + 1).filter_map(|m| if dashes(m) { ext[m] } else { vals[m] }).collect();
+        // a numeric table: most cells after the first column have no letter
+        let after: Vec<String> = all.iter().filter(|c| c.x() > edge.0).map(cell_text).collect();
+        let figures = 2 * after.iter().filter(|t| !crate::heads::plain(t).chars().any(unicode::isalpha)).count() > after.len();
+        // a unit alone: »$«, »$’000«
+        let unit = |b: &Blk| b.r().boxes.iter().all(|x| x.r().words.iter().all(|w| currency(&w.r().text) || thousands(&w.r().text)));
+        // a cell with a value: a cell of dashes is one, and so is a cell with a line that begins with a decimal number, also
+        // when letters follow it: »3.2x«, »0.45 to«. A cell without text counts as one, because it is no column heading
+        let decimal = |b: &Blk| b.r().boxes.iter().any(|x| x.r().words.first().is_some_and(|w| {
+            let c: Vec<char> = w.r().text.chars().skip_while(|&c| !unicode::isalnum(c)).collect();
+            let n = c.iter().take_while(|c| unicode::isdigit(**c)).count();
+            n > 0 && c.len() > n + 1 && matches!(c[n], '.' | ',') && unicode::isdigit(c[n + 1])
+        }));
+        let is_value = |c: &Blk| !c.has_boxes() || values(c) || decimal(c) || bare(&cell_text(c)).chars().all(|h| unicode::category(h) == "Pd");
+        // the rows before the first value right of the first column already have text over each value column. One cell
+        // can be over several columns
+        let headed = {
+            let own: Vec<Blk> = rows.iter().map(|r| r.r().cells.iter().filter(|c| c.x() > edge.0).cloned().collect::<Vec<Blk>>())
+                .take_while(|cs| !cs.iter().any(&is_value)).flatten().filter(|c| !unit(c)).collect();
+            value_columns.iter().all(|e| own.iter().any(|c| overlaps(c.x(), c.rt(), e.0, e.1)))
+        };
+        // the table directly above, with only blocks between: its index, the rows up to its last row with a value, and the
+        // rows after that, which can be the header of this table. Only for a numeric table with two value columns or
+        // more that has no header of its own: in a text table, a row without values is as often a row of data
+        let last_rows: Option<(usize, Vec<Rw>, Vec<Rw>)> = out.iter().rposition(|p| !matches!(p, Part::Block(_))).filter(|_| figures && value_columns.len() > 1 && !headed).and_then(|i| match &out[i] {
+            Part::Table(a) if !a.r().slots.as_ref().is_some_and(|s| !s.is_empty()) => {
+                let a = a.r().rows.clone();
+                let n = a.iter().rposition(|r| r.r().cells.iter().any(is_value)).map_or(0, |n| n + 1);
+                (n < a.len()).then(|| (i, a[..n].to_vec(), a[n..].to_vec()))
+            }
+            _ => None,
+        });
+        // the cells of these rows that are not alone in their row: they can be column headings in a larger font than the
+        // table, while a larger line that is alone is a title
+        let side_by_side: HashSet<u64> = last_rows.iter().flat_map(|(_, _, rs)| rs).filter(|r| r.r().cells.len() > 1)
+            .flat_map(|r| r.r().cells.clone()).map(|b| b.id()).collect();
         let stands_over = |b: &Blk| {
             if !above(b) || values(b) || b.rt() > x1 + lh(b) && apart(b) {
                 return false;
             }
             let boxes = &b.r().boxes;
             // a head is set no larger than the table's largest line: a larger line over a table is its title
-            if lh(b) > largest * (1.0 + EDGE_NOISE) {
+            if lh(b) > largest * (1.0 + EDGE_NOISE) && !side_by_side.contains(&b.id()) {
                 return false;
             }
             // a paragraph: lines that begin at the same place, in a block whose lines are not centred on one another -
@@ -2520,21 +3139,57 @@ pub fn heads_over(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
             if boxes.len() > 1 && lines_apart(b) {
                 return boxes.iter().all(|x| names(x.x(), x.rt(), x.lh())) || ruled(b);
             }
-            names(b.x(), b.rt(), lh(b)) || ruled(b) || in_gutter(b)
+            names(b.x(), b.rt(), lh(b)) || ruled(b) || in_gutter(b) || between_two(b)
         };
+        // the blocks of a header that was read as a row or a table of its own directly above this one
+        let mut same = match &last_rows {
+            Some((i, upper, _)) if i + 1 == out.len() && !upper.is_empty() => vec![],
+            _ => out.last().map(|p| blocks_over_same_columns(p, &value_columns, edge)).unwrap_or_default(),
+        };
+        if let Some((i, _, lower)) = &last_rows {
+            if same.is_empty() && i + 1 == out.len() {
+                same = blocks_over_same_columns(&part_of(&lower[lower.len() - 1..], false), &value_columns, edge);
+            }
+        }
+        let over_same_columns: HashSet<u64> = same.into_iter().filter(|b| above(b) && !values(b) && lh(b) <= largest * (1.0 + EDGE_NOISE)).map(|b| b.id()).collect();
         // a note's mark stands over the columns with its text
-        let over = |b: &Blk| if note(b) { texts.iter().any(|o| follows(o, b) && stands_over(o)) } else { stands_over(b) };
+        let is_over = |b: &Blk| if over_same_columns.contains(&b.id()) { true } else if note(b) { texts.iter().any(|o| follows(o, b) && stands_over(o)) } else { stands_over(b) };
+        // the results by block, because the conditions below ask for them many times
+        let known: std::cell::RefCell<HashMap<u64, bool>> = Default::default();
+        let over = |b: &Blk| {
+            let found = known.borrow().get(&b.id()).copied();
+            found.unwrap_or_else(|| { let r = is_over(b); known.borrow_mut().insert(b.id(), r); r })
+        };
         // in the first column: words that begin in it, or as far left of it as its rows are set in under them (WIDE), and
         // end before the next begins
         // words, or a year, which names its rows
         let lettered = |b: &Blk| b.r().boxes.iter().any(|x| x.r().words.iter().any(|w| w.r().text.chars().any(unicode::isalpha) || year(&w.r().text)));
-        let first = |b: &Blk| above(b) && lettered(b) && !over(b) && b.rt() <= edge.1 && b.x() >= x0 - WIDE * lh(b) && b.x() <= edge.0;
+        // text to the left of the headings on a line that has a heading over each value column: »As of« before »Mar. 31,
+        // 2005 | Mar. 31, 2004«. It belongs to the first column also when it begins to the right of the row labels
+        let before_headings = |b: &Blk| {
+            if value_columns.len() < 2 || b.rt() > value_columns[0].0 {
+                return false;
+            }
+            let line: Vec<&Blk> = texts.iter().filter(|o| level_with(o, b) && over(o)).collect();
+            line.iter().all(|o| b.rt() <= o.x())
+                && value_columns.iter().all(|e| line.iter().any(|o| overlaps(o.x(), o.rt(), e.0, e.1)))
+        };
+        let in_first = |b: &Blk| above(b) && lettered(b) && !over(b) && b.x() >= x0 - WIDE * lh(b) && (b.rt() <= edge.1 && b.x() <= edge.0 || before_headings(b));
+        // a heading of the table's first rows, between them and the names of the columns: one line within the table that
+        // ends before the other columns, »ASSETS« in the middle of the names of the rows and their leaders, begins where
+        // the first column does and reaches past it, »Senior unsecured notes:«, or stands centred on the table, each
+        // within its height. The table is numeric: over columns of text such a line was a sentence or a title on
+        // the pages it was tried on
+        let heading = |b: &Blk| figures && above(b) && lettered(b) && !over(b) && !in_first(b) && b.r().boxes.len() == 1 && lh(b) <= largest * (1.0 + EDGE_NOISE)
+            && b.x() >= x0 - lh(b) && b.rt() <= x1 + lh(b)
+            && (b.rt() <= edge.1 || (b.x() - x0).abs() <= lh(b) || ((b.x() + b.rt()) / 2.0 - (x0 + x1) / 2.0).abs() <= lh(b));
+        let first = |b: &Blk| in_first(b) || heading(b);
         // what stands over the columns, part by part back from the table: a block, or a row or a table whose cells
         // all do - the head read as rows of its own
         let cells_of = |p: &Part| -> Option<Vec<Blk>> {
             match p {
                 Part::Block(b) if over(b) || first(b) => Some(vec![b.clone()]),
-                Part::Row(r) if r.r().cells.iter().all(|c| over(c) || first(c)) => Some(r.r().cells.clone()),
+                Part::Row(r) if !evenly_spaced(&r.r().cells, ng + 1) && r.r().cells.iter().all(|c| over(c) || first(c)) => Some(r.r().cells.clone()),
                 Part::Table(h) if !h.r().slots.as_ref().is_some_and(|s| !s.is_empty()) => {
                     let cs: Vec<Blk> = h.r().rows.iter().flat_map(|r| r.r().cells.clone()).collect();
                     cs.iter().all(|c| over(c) || first(c)).then_some(cs)
@@ -2542,10 +3197,30 @@ pub fn heads_over(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
                 _ => None,
             }
         };
+        // the last rows of the table above that hold only headings of this table. If they together have a heading over
+        // each value column, also when not all of them are taken into the header in the end, the rows after the last
+        // value are examined each as a part of its own. A table of nothing but such rows is taken as it is. `divided`
+        // holds the index of the table, the index of the first of these parts and their count, and the whole table,
+        // which is put back when none of them is in the header
+        let mut divided: Option<(usize, usize, usize, Part)> = None;
+        if let Some((i, upper, lower)) = last_rows.filter(|(i, ..)| cells_of(&out[*i]).is_none()) {
+            let headings: Vec<Blk> = lower.iter().rev().map_while(|r| cells_of(&part_of(std::slice::from_ref(r), false))).flatten().filter(|b| over(b)).collect();
+            let all_headed = value_columns.iter().all(|e| headings.iter().any(|b| overlaps(b.x(), b.rt(), e.0, e.1)
+                || own_ruled(b).is_some_and(|(lo, hi)| overlaps(lo, hi, e.0, e.1))));
+            if all_headed && out[i + 1..].iter().all(|p| cells_of(p).is_some()) {
+                let passes = matches!(&out[i], Part::Table(a) if a.r().passes);
+                let rest = (!upper.is_empty()).then(|| part_of(&upper, passes));
+                let (from, n) = (i + rest.is_some() as usize, lower.len());
+                let whole = out.splice(i..=i, rest.into_iter().chain(lower.iter().map(|r| part_of(std::slice::from_ref(r), false)))).next().unwrap();
+                divided = Some((i, from, n, whole));
+            }
+        }
+        // the rows with values of a divided table are not a part of the header
+        let start = divided.as_ref().filter(|d| d.1 > d.0).map_or(0, |d| d.1);
         // with nothing else beside it at its height within the table's width - nothing of the parts that are not
         // taken with it: a line with other text beside it is that text's
         let mut k = out.len();
-        while k > 0 && cells_of(&out[k - 1]).is_some() {
+        while k > start && cells_of(&out[k - 1]).is_some() {
             k -= 1;
         }
         loop {
@@ -2559,12 +3234,22 @@ pub fn heads_over(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
         let mut left: Vec<(usize, Vec<Blk>)> = (k..out.len()).map(|i| (i, cells_of(&out[i]).unwrap())).collect();
         let bottom = |u: &(usize, Vec<Blk>)| py::min_of(u.1.iter().map(|b| b.bottom()));
         left.sort_by(|a, b| bottom(a).partial_cmp(&bottom(b)).unwrap_or(std::cmp::Ordering::Equal));
+        // the height of the lowest line that has a heading over each value column. It can be further from the table
+        let headings = left.iter().map(&bottom).find(|&y| {
+            // the lowest line of a block is split at the column gaps of the table if it can be: "2018 2017"
+            let line: Vec<Blk> = left.iter().flat_map(|u| &u.1).filter(|b| over(b) && (b.bottom() - y).abs() <= tall / 2.0).flat_map(|b| {
+                let last = b.r().boxes.iter().filter(|x| !x.r().words.is_empty()).min_by(|p, q| p.baseline().total_cmp(&q.baseline())).cloned();
+                let cut = last.map(|x| split_cell(&block_of(vec![x]), &g_, &vals)).unwrap_or_default();
+                if cut.len() > 1 { cut } else { vec![b.clone()] }
+            }).collect();
+            value_columns.len() > 1 && line.len() > 1 && value_columns.iter().all(|e| line.iter().any(|b| overlaps(b.x(), b.rt(), e.0, e.1)))
+        });
         // one over the other up from the table's first row
         let mut chain: Vec<(usize, Blk)> = vec![];
         for u in left {
             let under = all.iter().chain(chain.iter().map(|(_, b)| b)).map(|c| c.top()).filter(|&y| y <= bottom(&u) + tall / 2.0);
             let air = bottom(&u) - py::max_of(under);
-            if air > HALFWAY * tall {
+            if air > if headings.is_some_and(|y| bottom(&u) <= y + tall / 2.0) { HEADER_GAP } else { HALFWAY } * tall {
                 break;
             }
             chain.extend(u.1.into_iter().map(|b| (u.0, b)));
@@ -2609,7 +3294,22 @@ pub fn heads_over(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
             // lines side by side in one column: from the lowest of them up, nothing is the table's head. A block with a
             // line cut at the table's gutters stands in no one column: »Improv- Avg. rank #wins« over »ability ↓«,
             // beside the »↓« under »Avg. rank«
-            let beside = |a: &Blk, b: &Blk| slot(a) == slot(b) && level_with(a, b) && !cut_apart(a) && !cut_apart(b) && !note(a) && !note(b);
+            // Where the lines of a block stand over columns of their own, each is a line for itself: »Year Ended December
+            // 31,« over 2013 and 2012 with »2013« under it, in one block, and »2012« beside that
+            let lines_of = |a: &Blk| -> Vec<Blk> {
+                if lines_apart(a) { a.r().boxes.iter().map(|x| block_of(vec![x.clone()])).collect() } else { vec![a.clone()] }
+            };
+            // whether two headings side by side, to the right of the row labels, can be over two columns: there is a
+            // position between them that no cell crosses. Rows of one cell are not included. The rows can show one column
+            // there if no row has a value in both: "Filed Herewith" and "Form"
+            let two_columns = |a: &Blk, b: &Blk| {
+                let (l, r) = if a.x() < b.x() { (a.rt(), b.x()) } else { (b.rt(), a.x()) };
+                let cells: Vec<Blk> = rows.iter().filter(|w| w.r().cells.len() > 1).flat_map(|w| w.r().cells.clone()).collect();
+                l < r && l > edge.0 && std::iter::once(l).chain(cells.iter().map(|c| c.rt())).filter(|&x| l <= x && x < r)
+                    .any(|x| !cells.iter().any(|c| c.x() <= x && x < c.rt()))
+            };
+            let beside = |a: &Blk, b: &Blk| level_with(a, b) && !two_columns(a, b) && !before_headings(a) && !before_headings(b) && !cut_apart(a) && !cut_apart(b) && !note(a) && !note(b)
+                && lines_of(a).iter().any(|x| lines_of(b).iter().any(|y| slot(x) == slot(y) && level_with(x, y)));
             let cut = py::min_of(taken.iter().enumerate().flat_map(|(i, (_, a))| {
                 taken[i + 1..].iter().filter(|(_, b)| beside(a, b)).map(|(_, b)| py::min(a.bottom(), b.bottom())).collect::<Vec<_>>()
             }).chain([f64::INFINITY]));
@@ -2624,14 +3324,19 @@ pub fn heads_over(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
             taken.retain(|(i, _)| !lost.contains(i));
             loop {
                 // the lines over the other columns beside it are words - numbers beside a line in the first column are
-                // a row of values - or none stands beside it and one stands over it; from the lowest line in the first
-                // column that is not the head's up, nothing is
+                // a row of values - or none stands beside it and one stands over it. A heading of the first rows has no
+                // line of any kind beside it. From the lowest line that is not the head's up, nothing is
                 let named = |b: &Blk| {
                     let side: Vec<&Blk> = taken.iter().map(|(_, v)| v).filter(|v| over(v) && !note(v) && level_with(v, b)).collect();
-                    if side.is_empty() { taken.iter().any(|(_, v)| over(v) && v.bottom() > b.bottom()) } else { side.iter().all(|v| lettered(v)) }
+                    if heading(b) && taken.iter().any(|(_, v)| !identical(Some(v), Some(b)) && level_with(v, b)) {
+                        return false;
+                    }
+                    if side.is_empty() { taken.iter().any(|(_, v)| over(v) && v.bottom() > b.bottom()) } else { side.iter().all(|v| lettered(v) || unit(v)) }
                 };
                 let cut = py::min_of(taken.iter().filter(|(_, b)| !over(b) && !named(b)).map(|(_, b)| b.bottom()).chain([f64::INFINITY]));
-                let lost: HashSet<usize> = taken.iter().filter(|(_, b)| b.top() > cut).map(|(i, _)| *i).collect();
+                // a line in the middle over several columns whose foot is lower stands beside that line and not over it:
+                // »(in thousands):«, the end of a paragraph, a little higher than »As of December 31,« over »2012«
+                let lost: HashSet<usize> = taken.iter().filter(|(_, b)| b.top() > cut && (b.bottom() >= cut || !over_group(b))).map(|(i, _)| *i).collect();
                 if lost.is_empty() {
                     break;
                 }
@@ -2654,6 +3359,8 @@ pub fn heads_over(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
             if !taken.iter().any(|(_, b)| over(b)) {
                 break;
             }
+            // whether the header divides a column of the table in two
+            let divides = taken.iter().enumerate().any(|(i, (_, a))| taken[i + 1..].iter().any(|(_, b)| level_with(a, b) && slot(a) == slot(b) && two_columns(a, b)));
             let gone: HashSet<usize> = taken.iter().map(|(i, _)| *i).collect();
             // a line with the heads of several columns is a cell each where one of them stands right over or under
             // another head: »Fiscal« over the »2010« of »2010 Target 2011«, »Net« over »Investment« in the table's first row. Where none does, the table's columns cut it
@@ -2725,11 +3432,38 @@ pub fn heads_over(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
             // than the table's, and is not its head
             let before = before.get_or_insert_with(|| table_rows(&t, verticals, horizontals, fills));
             let after = table_rows(&tb, verticals, horizontals, fills);
-            if after.len() != before.len() + lines || after[lines..].iter().zip(before.iter()).any(|(a, b)| a != b && !wider(a, b)) {
+            // if the header divides a column in two, each row must have more cells than before and the same cell contents
+            let texts_of = |r: &Option<Vec<Field>>| -> Option<Vec<String>> { r.as_ref().map(|r| r.iter().filter(|f| f.truthy()).map(|f| f.mark()).collect()) };
+            let divided = |a: &Option<Vec<Field>>, b: &Option<Vec<Field>>| a.as_ref().map(|r| r.len()) > b.as_ref().map(|r| r.len()) && texts_of(a) == texts_of(b);
+            let more = divides && after.len() > lines && after[lines..].iter().zip(before.iter()).all(|(a, b)| divided(a, b));
+            if after.len() != before.len() + lines || !more && after[lines..].iter().zip(before.iter()).any(|(a, b)| a != b && !wider(a, b)) {
                 continue;
             }
             found = Some((gone, tb));
             break;
+        }
+        if let Some((i, from, n, whole)) = divided {
+            let taken = |m: usize| found.as_ref().is_some_and(|(gone, _)| gone.contains(&m));
+            // the rows that stay in the table above: all of them when none is taken. Otherwise the rows with several cells
+            // directly below its last value, »Rating | AAA | AA«. In a table without values, all rows up to the last one of
+            // several cells before the header, if there are two of these or more: one row alone is no table
+            let first = (from..from + n).find(|&m| taken(m)).unwrap_or(from + n);
+            let kept = if first == from + n {
+                n
+            } else if from > i {
+                (from..first).take_while(|&m| out[m].is_row()).count()
+            } else {
+                let several: Vec<usize> = (from..first).filter(|&m| out[m].is_row()).collect();
+                if several.len() > 1 { several[several.len() - 1] + 1 - from } else { 0 }
+            };
+            if kept > 0 {
+                let Part::Table(t) = &whole else { unreachable!() };
+                let rows = t.r().rows.clone();
+                let part = if kept == n { whole.clone() } else { part_of(&rows[..rows.len() - n + kept], t.r().passes) };
+                out.splice(i..from + kept, [part]);
+                let fewer = from + kept - i - 1;
+                found = found.map(|(gone, tb)| (gone.into_iter().map(|m| if m >= from + kept { m - fewer } else { m }).collect(), tb));
+            }
         }
         let Some((gone, tb)) = found else {
             out.push(d);
@@ -2751,6 +3485,8 @@ const SET_IN: f64 = 0.3;
 /// x glyph height: a label's next line is set in no further than this (99 in 100 of them by 2.6 or less): what stands
 /// further in under a line stands in a column of its own (»Publications« under »ADDITIONAL INFORMATION«).
 const HANG: f64 = 3.0;
+/// Two lines further apart than the closest rows of their table times this are not lines of one label.
+const ROW_GAP: f64 = 1.2;
 
 /// Numbered headings that stand one under the other, each a level under the one over it, are headings and no table: »6
 /// | Results« over »6.1 | Machine Translation«, »1. | INDLEDNING« over »1.1 | Baggrund«, a chapter's heading over the
@@ -2843,9 +3579,9 @@ pub fn numbered_heads(parts: Vec<Part>) -> Vec<Part> {
 /// first line (SET_IN, and no further than HANG), and the row after it stands back at the first line's place or further
 /// out - nearer it than the line set in - or has no label, or the table ends. A heading over its rows has them all set
 /// in alike: the second of them stands where the first does, and nothing is joined (»Current:« over »Federal« and
-/// »State«). A heading over one row alone looks the same as a label over its next line; the label's line is full: the
-/// first word of the next line would not have stood on it within the labels' column, which ends where the first gutter
-/// of the table begins. And it ends with no colon (»Freight cars:« over »NS Rail«), is set as the next line is (size,
+/// »State«). A heading over one row alone looks the same as a label over its next line; the label's line is full: a
+/// space and the first word of the next line would not have stood on it within the labels' column, which ends where the
+/// first gutter of the table begins. And it ends with no colon (»Freight cars:« over »NS Rail«), is set as the next line is (size,
 /// weight, slant: a heading over its row is often bold), stands no further from it than a line from the next (HALFWAY),
 /// with no rule between them, and on the band the next line stands on, where bands are drawn under the rows. And stream
 /// gives the lines together: it writes the next line right after the line, no word of the table between them (6 of
@@ -2853,7 +3589,8 @@ pub fn numbered_heads(parts: Vec<Part>) -> Vec<Part> {
 /// alone in its row; lines of that cell that stand as far in as the next row's label are next lines already - »Net
 /// borrowings (repayments) under bank / credit facilities - maturities of 90 days or« over »less« - and the line they
 /// are set in under is the label's first; where the cell has none, the row over it is asked, a label alone in its row
-/// too. Each of the label's lines is full. The cell is taken whole, also with a heading over the label in it (»Changes
+/// too. Each of the label's lines is full, except where the
+/// line and the next one are already in the same cell. The cell is taken whole, also with a heading over the label in it (»Changes
 /// in the fiscal year: / Net changes in items other than stockholders' / equity in the fiscal year«). Measured over the
 /// test documents and read as images: 72 of 72 pairs of these kinds are one label; without the full line 18 of 24 (the
 /// others a heading over one row: a country over the date of its census), and those are left as they stand.
@@ -2872,13 +3609,7 @@ pub fn labels_joined(parts: Vec<Part>, horizontals: &[Rule], fills: &[FillBox]) 
             _ => return d,
         };
         let rows: Vec<Rw> = t.r().rows.clone();
-        let mut g_: Vec<G2> = vec![];
-        for r in py::sorted_by_key(rows.iter().cloned(), |r| -(r.r().cells.len() as i64)) {
-            let gs: Vec<G2> = r.r().gutters().into_iter().filter(|&(lo, hi)| lo < hi).collect();
-            g_ = merge(&g_, &gs);
-        }
-        g_.sort_by(|p, q| p.partial_cmp(q).unwrap_or(std::cmp::Ordering::Equal));
-        let Some(&(right, far)) = g_.first() else { return d };
+        let Some(&(right, far)) = common_gutters(&rows).first() else { return d };
         let plain = |b: &Blk| {
             let b = b.r();
             b.frame.is_none() && b.formula.is_none() && !b.footer && !b.header && b.reach.is_none()
@@ -2955,12 +3686,17 @@ pub fn labels_joined(parts: Vec<Part>, horizontals: &[Rule], fills: &[FillBox]) 
             let hang = first.x() - top.x();
             // from the top down, each line and the one under it
             let chain: Vec<Bx> = over.iter().rev().cloned().chain([first.clone()]).collect();
-            let full = |a: &Bx, b: &Bx| b.r().words.first().is_some_and(|w| a.rt() + (w.r().r - w.r().x) > right);
             let cs: Vec<Blk> = (from..n).map(|i| label(&rows[i]).unwrap()).chain([d.clone()]).collect();
+            // the first word of b, after a space as wide as the smallest one in a, would end to the right of the labels
+            let full = |a: &Bx, b: &Bx| b.r().words.first().is_some_and(|w| {
+                let space = a.r().words.windows(2).map(|p| p[1].r().x - p[0].r().r).filter(|&s| s > 0.0).fold(f64::INFINITY, f64::min);
+                a.rt() + if space.is_finite() { space } else { 0.0 } + (w.r().r - w.r().x) > right
+            });
+            let one_cell = |a: &Bx, b: &Bx| cs.iter().any(|c| [a, b].iter().all(|x| c.r().boxes.iter().any(|o| identical(Some(o), Some(x)))));
             let after = rows.get(n + 1).and_then(&label).map(|e| lines(&e)[0].x());
             if !(SET_IN * lh < hang && hang <= HANG * lh)
                 || after.is_some_and(|x| x >= first.x() - hang / 2.0)
-                || chain.windows(2).any(|p| !full(&p[0], &p[1]) || !goes_on(&p[0], &p[1]) || ends(&p[0], ':') || p[0].baseline() - p[1].baseline() > HALFWAY * lh
+                || chain.windows(2).any(|p| !full(&p[0], &p[1]) && !one_cell(&p[0], &p[1]) || !goes_on(&p[0], &p[1]) || ends(&p[0], ':') || p[0].baseline() - p[1].baseline() > HALFWAY * lh
                                         || crate::parts::style_key(&p[0].r()) != crate::parts::style_key(&p[1].r()))
                 || cs.windows(2).any(|p| ruled_off(std::slice::from_ref(&p[0]), std::slice::from_ref(&p[1]), horizontals)
                                      || fills.iter().any(|f| on_fill(f, &p[0]) != on_fill(f, &p[1]))) {
@@ -2994,49 +3730,226 @@ pub fn labels_joined(parts: Vec<Part>, horizontals: &[Rule], fills: &[FillBox]) 
     }).collect()
 }
 
-/// The parts, with a heading over a group of rows in a row of its own. A heading that stands as close over its first row
-/// as that row's label over a next line is one block with it, »Non-current / Restricted cash | 5,474«, and the values
-/// read as the heading's. The values stand level with the label's line. A line over it that ends with a colon ends the
-/// heading, »Deferred: / Federal«, unless the next line goes on in small letters with a word that would not have stood on
-/// it within the labels' column. Without a colon, the lines over the label's line are the heading where they look otherwise - in size, weight or colour - and the line looks as the whole label of another row with values
-/// does. In a table where each row has its name over its description, no label is set as the description alone. And the
-/// heading stands about as far over the line as a row over the next (HALFWAY): the two lines of an entry in an index,
-/// »Consolidated Statements of Cash Flows / Years ended December 31, 2018«, stand far closer than its entries. A slant is
-/// no other look: a name is often given in a second language in italics. A list's marker before the label, »c)«, stands
-/// with the heading.
-pub fn headings_apart(parts: Vec<Part>) -> Vec<Part> {
+/// A row's label: its cell, the lines of the cell from the top, and the index of the line that all the row's values are
+/// level with. The index is None for a row without values.
+type RowLabel = (Blk, Vec<Bx>, Option<usize>);
+
+/// The row's cells that hold text.
+fn cells_with_text(r: &Rw) -> Vec<Blk> {
+    r.r().cells.iter().filter(|c| c.has_boxes() && !cell_text(c).is_empty()).cloned().collect()
+}
+
+/// Whether the line ends with a colon.
+fn ends_with_colon(x: &Bx) -> bool {
+    x.r().words.last().is_some_and(|w| w.r().text.trim_end().ends_with([':', '：']))
+}
+
+/// Whether the first letter or digit of the line is a small letter.
+fn begins_small(x: &Bx) -> bool {
+    x.r().words.first().is_some_and(|w| w.r().text.chars().find(|&c| unicode::isalnum(c)).is_some_and(char::is_lowercase))
+}
+
+/// Whether the line has a letter.
+fn has_letter(x: &Bx) -> bool {
+    x.r().words.iter().any(|w| w.r().text.chars().any(unicode::isalpha))
+}
+
+/// The font size, weight and colour of a line. Italics are not compared, because a label is often repeated in italics in
+/// a second language.
+fn line_style(x: &Bx) -> (Option<i64>, bool, Option<(u32, u32, u32)>) {
+    let (size, set) = crate::parts::style_key(&x.r());
+    (size, set & 0b1100 != 0 && set & 0b0011 == 0, x.r().words.first().and_then(|w| w.r().colour))
+}
+
+/// The row with a label of several lines in one cell. Where the first line of the label and the next were read as two
+/// cells, one below the other, the two overlap in x, and the next line begins within HANG of the first.
+fn label_in_one_cell(r: &Rw) -> Rw {
+    let cells = cells_with_text(r);
+    let under = |a: &Blk, b: &Blk| b.x() < a.rt() && (b.x() - a.x()).abs() <= HANG * a.r().boxes[0].lh()
+        && b.r().boxes.iter().all(|x| x.baseline() < a.r().boxes.last().unwrap().baseline() - x.lh() / 4.0);
+    let m = cells.windows(2).take_while(|p| under(&p[0], &p[1])).count();
+    if m == 0 || cells[..=m].iter().any(|c| c.r().frame.is_some() || c.r().formula.is_some()) {
+        return r.clone();
+    }
+    let one = crate::parts::replaced(&cells[0], cells[..=m].iter().flat_map(|c| c.r().boxes.clone()).collect());
+    let is = |c: &Blk, o: &Blk| identical(Some(c), Some(o));
+    Row::new(r.r().cells.iter().filter(|c| !cells[1..=m].iter().any(|o| is(c, o)))
+        .map(|c| if is(c, &cells[0]) { one.clone() } else { c.clone() }).collect())
+}
+
+/// The row labels of a table, and what they show about the column of labels.
+struct RowLabels {
+    /// the label of each row, None where the row has no cell of text in the column of labels
+    labels: Vec<Option<RowLabel>>,
+    /// the index of the first row with several cells; the rows above it are the title of the table and text before it
+    header: usize,
+    /// the right edge of the widest label of a row with values that ends before the values begin
+    right: f64,
+    /// the right edge of the leader dots after the labels, None without dots or where the labels are wrapped before it
+    dots: Option<f64>,
+    /// the shortest distance between the baselines of a row and the next
+    step: f64,
+    /// whether a rule or the edge of a fill lies between nearly every row and the next
+    drawn: bool,
+    /// the indentations of the lines that begin with a small letter under another line of their label, in glyph heights
+    wraps: Vec<f64>,
+}
+
+impl RowLabels {
+    fn read(rows: &[Rw], drawn_apart: &dyn Fn(&Bx, &Bx) -> bool) -> RowLabels {
+        let first = py::min_of(rows.iter().flat_map(|r| r.r().cells.iter().map(|c| c.x()).collect::<Vec<_>>()));
+        let label = |r: &Rw| -> Option<RowLabel> {
+            let cells = cells_with_text(r);
+            let near = |c: &Blk| c.x() <= first + HANG * c.r().boxes[0].lh();
+            let marked = cells.len() > 2 && is_marker(&cells[0]) && near(&cells[0]);
+            let (d, values) = cells[marked as usize..].split_first()?;
+            let b = d.r();
+            if !marked && !near(d) || b.frame.is_some() || b.formula.is_some()
+                || b.boxes.iter().any(|x| x.r().turned != 0.0 || x.r().garbled || x.r().words.is_empty()) {
+                return None;
+            }
+            let lines = py::sorted_by_key(b.boxes.iter().cloned(), |x| -x.baseline());
+            if values.is_empty() {
+                return Some((d.clone(), lines, None));
+            }
+            let k = lines.iter().position(|x| values.iter().all(|v| v.r().boxes.len() == 1 && (v.r().boxes[0].baseline() - x.baseline()).abs() <= x.lh() / 4.0))?;
+            Some((d.clone(), lines, Some(k)))
+        };
+        let labels: Vec<Option<RowLabel>> = rows.iter().map(&label).collect();
+        let header = rows.iter().position(|r| cells_with_text(r).len() > 1).unwrap_or(rows.len());
+        // the labels of the rows with values
+        let valued: Vec<Option<(&Blk, &[Bx], usize)>> = labels.iter().map(|l| l.as_ref().and_then(|(d, ls, k)| Some((d, &ls[..], (*k)?)))).collect();
+        // where the values begin
+        let values = py::min_of(rows.iter().zip(&valued).skip(header + 1).filter_map(|(r, l)| {
+            let d = l.as_ref()?.0;
+            Some(cells_with_text(r).iter().filter(|c| c.x() >= d.rt()).map(|c| c.x()).fold(f64::INFINITY, f64::min))
+        }).chain([f64::INFINITY]));
+        let right = py::max_of(valued.iter().flatten().map(|l| l.0.rt()).filter(|&r| r <= values).chain([first]));
+        let step = valued.windows(2).filter_map(|p| Some(p[0].as_ref()?.1.last()?.baseline() - p[1].as_ref()?.1[0].baseline()))
+            .filter(|&s| s > 0.0).fold(f64::INFINITY, f64::min);
+        let apart: Vec<bool> = valued.windows(2).filter_map(|p| Some(drawn_apart(p[0].as_ref()?.1.last()?, &p[1].as_ref()?.1[0]))).collect();
+        let drawn = apart.len() > 2 && 10 * apart.iter().filter(|&&p| p).count() >= 9 * apart.len();
+        // each pair of lines of one label where the second begins with a small letter
+        let small = labels.iter().flatten().flat_map(|(_, ls, _)| ls.windows(2)).filter(|p| begins_small(&p[1]));
+        let wraps: Vec<f64> = small.clone().map(|p| (p[1].x() - p[0].x()) / p[1].lh()).collect();
+        // the end of the dots after a line
+        let end = |x: &Bx| {
+            let line = x.r().line();
+            let line = line.r();
+            py::max_of(line.runs.iter().flat_map(|r| r.words.iter()).filter(|w| w.r().text.chars().all(|c| c == '.')).map(|w| w.r().r).chain([x.rt()]))
+        };
+        let dots = valued.iter().flatten().map(|l| &l.1[l.2]).filter(|x| crate::layout::leads(&x.r())).map(end).fold(f64::NEG_INFINITY, f64::max);
+        // a label with values whose next line is not indented is also one label of several lines
+        let level = valued.iter().flatten().flat_map(|l| l.1[..=l.2].windows(2)).filter(|p| (p[1].x() - p[0].x()).abs() <= SET_IN * p[1].lh());
+        let wrapped = small.chain(level).any(|p| first_word_fits(&p[0], &p[1], dots));
+        RowLabels { labels, header, right, dots: (dots.is_finite() && !wrapped).then_some(dots), step, drawn, wraps }
+    }
+
+    /// The indices of the lines in the label of row n that begin a row of their own because the line above was not
+    /// wrapped. `heading` is the number of lines that are a heading over the row's own label, and `next` is where the
+    /// next row begins.
+    fn rows_within(&self, n: usize, heading: Option<usize>, next: Option<f64>, drawn_apart: &dyn Fn(&Bx, &Bx) -> bool) -> Vec<usize> {
+        let Some((_, lines, k)) = self.labels[n].as_ref().filter(|_| n > self.header) else { return vec![] };
+        let last = heading.or(*k).unwrap_or(lines.len() - 1);
+        let right = f64::max(self.right, py::max_of(lines.iter().map(|x| x.rt())));
+        // the line has no values
+        let empty = k.is_none() || heading.is_some();
+        let mut from = 0;
+        let mut begins = vec![];
+        for j in 1..=last {
+            let (a, b) = (&lines[j - 1], &lines[j]);
+            if begins_small(b) || !has_letter(b) || !has_letter(a) && !year(a.r().text().trim()) {
+                continue;
+            }
+            let (lh, gap, indent) = (b.lh(), a.baseline() - b.baseline(), b.x() - a.x());
+            let next = lines.get(j + 1).filter(|_| empty).map(|x| x.x()).or(next);
+            // how far the next line or row is indented under this one
+            let deeper = next.map_or(f64::NEG_INFINITY, |x| (x - b.x()) / lh);
+            let further = SET_IN < deeper && deeper <= HANG;
+            let (colon, colon_below) = (ends_with_colon(a), ends_with_colon(b));
+            let indented = indent > SET_IN * lh && if empty { further || colon && deeper.abs() <= SET_IN } else { deeper.abs() <= SET_IN };
+            let level = empty && !lines[from..j].iter().any(|x| b.x() - x.x() > SET_IN * lh) && self.step <= HALFWAY * gap
+                && (colon || !self.drawn || drawn_apart(a, b) || line_style(a) != line_style(b));
+            // another row begins where this line does
+            let row_there = || self.labels.iter().enumerate().any(|(m, l)| m != n && l.as_ref().is_some_and(|(_, ls, _)| (ls[0].x() - b.x()).abs() <= SET_IN * lh));
+            let fits = first_word_fits(a, b, right) || (colon || !colon_below || !indented || row_there()) && self.dots.is_some_and(|r| first_word_fits(a, b, r));
+            let apart = gap > ROW_GAP * self.step
+                || indented && (line_style(a) != line_style(b)
+                    || empty && further && (colon || !colon_below && row_there())
+                    || (colon || !empty) && !self.wraps.is_empty() && !self.wraps.iter().any(|w| (w - indent / lh).abs() <= SET_IN));
+            if (fits || apart) && (indented || level) {
+                from = j;
+                begins.push(j);
+            }
+        }
+        begins
+    }
+}
+
+/// Whether the first word of line b would have fitted after line a in a column with this right edge.
+fn first_word_fits(a: &Bx, b: &Bx, right: f64) -> bool {
+    let space = a.r().words.windows(2).map(|p| p[1].r().x - p[0].r().r).filter(|&s| s > 0.0).fold(f64::INFINITY, f64::min);
+    b.r().words.first().is_some_and(|w| a.rt() + if space.is_finite() { space } else { 0.0 } + (w.r().r - w.r().x) <= right)
+}
+
+/// Whether the cell is a list marker only.
+pub fn is_marker(c: &Blk) -> bool {
+    c.r().boxes.len() == 1 && c.r().boxes[0].r().words.len() == 1 && crate::write::list_marker(&c.r().boxes[0].r().words[0])
+}
+
+/// The parts, with each heading over a group of rows in a row of its own. A heading that is no further from the first row
+/// of its group than two lines of one label is read as one cell with that row's label, and then the values of the row
+/// look like the heading's: »Non-current / Restricted cash | 5,474«.
+///
+/// In a cell with values, the lines above the line that is level with the values are a heading in these two cases:
+///
+/// - They end with a colon, »Deferred: / Federal«. The next line must not begin with a small letter and a word that had
+///   no room after the colon in the column of labels.
+/// - They differ from the label in font size, weight or colour, the label looks like the whole label of another row with
+///   values, and the distance to the label is about the distance between two rows (HALFWAY). A table where each row has a
+///   name above a description has no row with a description only. The two lines of an entry in an index, »Consolidated
+///   Statements of Cash Flows / Years ended December 31, 2018«, are much closer than the entries.
+///
+/// A list marker before the label, »c)«, goes with the heading.
+///
+/// A line in the label of any row below the header also begins a row of its own when it does not begin with a small
+/// letter and the line above it was not wrapped. Its position must be that of a row:
+///
+/// - It is indented, and the next row is indented further, or as far when the line above ends with a colon. With values,
+///   the next row must be indented as far: »Operating activities / Income before income taxes« is a heading over its
+///   first row, »Hotel Room / Occupancy« is one label.
+/// - Or it is not indented and has no values, and its distance to the line above is about the distance between two rows:
+///   »Liabilities and net assets / Liabilities«. Where the rows of the table are separated by rules or fills and these two
+///   lines are not, they are one label, unless they look different or the first ends with a colon.
+///
+/// The line above was not wrapped when one of these conditions holds:
+///
+/// - The first word of the line would have fitted after it. The column of labels is as wide as the widest label of a row
+///   with values, the widest line of the cell itself, or the leader dots after the labels. The dots do not count when
+///   other labels of the table are wrapped earlier, or when this can be one heading of two lines: the line is indented,
+///   it ends with a colon and the line above does not, and no other row begins where it begins, »Loss per share
+///   attributable to / Example Company:«.
+/// - The two lines are further apart than the rows of the table (ROW_GAP).
+/// - The line is indented and looks different.
+/// - The line is indented, the next row is indented further, and the line above ends with a colon or another row begins
+///   where the line begins, unless the line ends with a colon: »Income taxes / Current / Federal«.
+/// - The line is indented, but no wrapped label of the table is indented as far. It has values, or the line above ends
+///   with a colon.
+pub fn headings_apart(parts: Vec<Part>, horizontals: &[Rule], fills: &[FillBox]) -> Vec<Part> {
+    // a rule or the edge of a fill lies between the two lines, one below the other, where the two overlap in x
+    let drawn_apart = |a: &Bx, b: &Bx| {
+        let (x0, x1) = (f64::max(a.x(), b.x()), f64::min(a.rt(), b.rt()));
+        let between = |y: f64| b.baseline() < y && y < a.baseline();
+        horizontals.iter().any(|&(y, l, r)| between(y) && overlaps(l, r, x0, x1))
+            || fills.iter().any(|f| (between(f.1) || between(f.3)) && overlaps(f.0, f.2, x0, x1))
+    };
     parts.into_iter().map(|d| {
         let t = match &d {
             Part::Table(t) if !t.r().slots.as_ref().is_some_and(|s| !s.is_empty()) && t.r().rows.len() >= 2 => t.clone(),
             _ => return d,
         };
-        let rows: Vec<Rw> = t.r().rows.clone();
-        type Look = (Option<i64>, bool, Option<(u32, u32, u32)>);
-        let look = |x: &Bx| -> Look {
-            let (size, set) = crate::parts::style_key(&x.r());
-            (size, set & 0b1100 != 0 && set & 0b0011 == 0, x.r().words.first().and_then(|w| w.r().colour))
-        };
-        let first = py::min_of(rows.iter().flat_map(|r| r.r().cells.iter().map(|c| c.x()).collect::<Vec<_>>()));
-        let marker = |c: &Blk| c.r().boxes.len() == 1 && c.r().boxes[0].r().words.len() == 1 && crate::write::list_marker(&c.r().boxes[0].r().words[0]);
-        // a row's label, its lines from the top, and the one line of it that all its values stand level with
-        let read = |r: &Rw| -> Option<(Blk, Vec<Bx>, usize)> {
-            let said: Vec<Blk> = r.r().cells.iter().filter(|c| c.has_boxes() && !cell_text(c).is_empty()).cloned().collect();
-            let marked = said.len() > 2 && marker(&said[0]);
-            let (d, values) = said[marked as usize..].split_first()?;
-            let b = d.r();
-            if values.is_empty() || !marked && d.x() > first + HANG * d.r().boxes[0].lh() || b.frame.is_some() || b.formula.is_some()
-                || b.boxes.iter().any(|x| x.r().turned != 0.0 || x.r().garbled || x.r().words.is_empty()) {
-                return None;
-            }
-            let lines = py::sorted_by_key(b.boxes.iter().cloned(), |x| -x.baseline());
-            let k = lines.iter().position(|x| values.iter().all(|v| v.r().boxes.len() == 1 && (v.r().boxes[0].baseline() - x.baseline()).abs() <= x.lh() / 4.0))?;
-            Some((d.clone(), lines, k))
-        };
-        let labels: Vec<Option<(Blk, Vec<Bx>, usize)>> = rows.iter().map(&read).collect();
-        let right = py::max_of(labels.iter().flatten().map(|(d, _, _)| d.rt()).chain([first]));
-        // the shortest step from a row's label to the next row's
-        let step = labels.windows(2).filter_map(|p| Some(p[0].as_ref()?.1.last()?.baseline() - p[1].as_ref()?.1[0].baseline()))
-            .filter(|&s| s > 0.0).fold(f64::INFINITY, f64::min);
+        let rows: Vec<Rw> = t.r().rows.iter().map(label_in_one_cell).collect();
+        let table = RowLabels::read(&rows, &drawn_apart);
         let mut tb: Option<Tb> = None;
         let mut add = |r: Rw| match &tb {
             None => tb = Some(Table::of(r, t.r().passes)),
@@ -3044,36 +3957,45 @@ pub fn headings_apart(parts: Vec<Part>) -> Vec<Part> {
         };
         let mut cut = false;
         for (n, r) in rows.iter().enumerate() {
-            // the heading's lines are the first h of the label
-            let heading = labels[n].as_ref().and_then(|(d, lines, k)| {
-                let full = |a: &Bx, b: &Bx| b.r().words.first().is_some_and(|w| a.rt() + (w.r().r - w.r().x) > right);
-                let colon = |x: &Bx| x.r().words.last().is_some_and(|w| w.r().text.trim_end().ends_with([':', '：']));
-                let small = |x: &Bx| x.r().words.first().is_some_and(|w| w.r().text.chars().find(|&c| unicode::isalnum(c)).is_some_and(char::is_lowercase));
-                let named = |ls: &[Bx]| ls.iter().any(|x| x.r().words.iter().any(|w| w.r().text.chars().any(unicode::isalpha)));
-                if let Some(j) = (0..*k).rev().find(|&j| colon(&lines[j]) && !(small(&lines[j + 1]) && full(&lines[j], &lines[j + 1]))) {
-                    return named(&lines[..j + 1]).then_some((d, lines, j + 1));
+            // the number of lines of the label that are a heading over it
+            let heading = table.labels[n].as_ref().and_then(|(_, lines, k)| {
+                let k = (*k)?;
+                let full = |a: &Bx, b: &Bx| b.r().words.first().is_some_and(|w| a.rt() + (w.r().r - w.r().x) > table.right);
+                if let Some(j) = (0..k).rev().find(|&j| ends_with_colon(&lines[j]) && !(begins_small(&lines[j + 1]) && full(&lines[j], &lines[j + 1]))) {
+                    return lines[..j + 1].iter().any(has_letter).then_some(j + 1);
                 }
-                let own = look(&lines[*k]);
-                (*k > 0 && named(&lines[..*k]) && step <= HALFWAY * (lines[*k - 1].baseline() - lines[*k].baseline())
-                    && lines[..*k].iter().all(|x| look(x) != own) && lines[*k..].iter().all(|x| look(x) == own)
-                    && labels.iter().enumerate().any(|(m, l)| m != n && l.as_ref().is_some_and(|(_, ls, _)| ls.iter().all(|x| look(x) == own))))
-                    .then_some((d, lines, *k))
+                let own = line_style(&lines[k]);
+                (k > 0 && lines[..k].iter().any(has_letter) && table.step <= HALFWAY * (lines[k - 1].baseline() - lines[k].baseline())
+                    && lines[..k].iter().all(|x| line_style(x) != own) && lines[k..].iter().all(|x| line_style(x) == own)
+                    && table.labels.iter().enumerate().any(|(m, l)| m != n && l.as_ref().is_some_and(|(_, ls, k)| k.is_some() && ls.iter().all(|x| line_style(x) == own))))
+                    .then_some(k)
             });
-            match heading {
-                Some((d, lines, h)) => {
+            let next = rows.get(n + 1).and_then(|r| cells_with_text(r).first().map(|c| c.x()));
+            // the first line of each row after the first; the last of them has the values
+            let mut starts = table.rows_within(n, heading, next, &drawn_apart);
+            if let Some(h) = heading {
+                starts.retain(|&j| j < h);
+                starts.push(h);
+            }
+            match table.labels[n].as_ref().filter(|_| !starts.is_empty()) {
+                Some((d, lines, _)) => {
                     cut = true;
+                    let h = *starts.last().unwrap();
                     let (mut over, mut row) = (vec![], vec![]);
                     for c in r.r().cells.iter() {
                         if identical(Some(c), Some(d)) {
-                            over.push(crate::parts::replaced(d, lines[..h].to_vec()));
+                            over.push(crate::parts::replaced(d, lines[..starts[0]].to_vec()));
                             row.push(crate::parts::replaced(d, lines[h..].to_vec()));
-                        } else if c.x() < d.x() && c.has_boxes() && marker(c) {
+                        } else if c.x() < d.x() && c.has_boxes() && is_marker(c) {
                             over.push(c.clone());
                         } else {
                             row.push(c.clone());
                         }
                     }
                     add(Row::new(over));
+                    for p in starts.windows(2) {
+                        add(Row::new(vec![crate::parts::replaced(d, lines[p[0]..p[1]].to_vec())]));
+                    }
                     add(Row::new(row));
                 }
                 None => add(r.clone()),
@@ -3081,6 +4003,213 @@ pub fn headings_apart(parts: Vec<Part>) -> Vec<Part> {
         }
         if cut { Part::Table(tb.unwrap()) } else { d }
     }).collect()
+}
+
+/// Removes numbered headings, such as "Item 1B.   Unresolved Staff Comments", "Note 7.   Income Taxes" or
+/// "Appendix A   Definitions", from a table. The space after the number can be as wide as a column gap. The number and
+/// the title are then read as two cells, and a short paragraph between two of these headings, such as "None.", as a row
+/// between them.
+///
+/// A row is a numbered heading if:
+///
+/// - It has two cells with text: a word followed by a number or a letter, on one line, and a title (numbered_heading).
+/// - All its words are bold.
+/// - No cell of another row is completely between the two cells.
+///
+/// The function removes:
+///
+/// - The first numbered heading, if it is the first row or if each row above it is one bold cell, such as "PART II".
+///   The rows above it are removed too.
+/// - The rows at the end of the table, from the first numbered heading that has only numbered headings and rows with one
+///   cell below it. Rows of one bold cell directly above that heading are removed too.
+///
+/// A table with two consecutive numbered headings is not changed. They are taken as rows with numbered labels.
+pub fn item_headings(parts: Vec<Part>) -> Vec<Part> {
+    let cells = |r: &Rw| -> Vec<Blk> { py::sorted_by_key(r.r().cells.iter().filter(|c| c.has_boxes()).cloned().collect::<Vec<_>>(), |c| c.x()) };
+    let bold = |c: &Blk| c.r().boxes.iter().all(|b| b.r().words.iter().all(|w| crate::boundaries::is_bold(&w.r())));
+    let words = |c: &Blk| -> Vec<String> { c.r().boxes.iter().flat_map(|b| b.r().words.iter().map(|w| w.r().text.clone()).collect::<Vec<_>>()).collect() };
+    let is_heading = |r: &Rw, rows: &[Rw]| -> bool {
+        let row = cells(r);
+        let [number, title] = &row[..] else { return false };
+        number.r().boxes.len() == 1 && numbered_heading(&words(number), &words(title)) && bold(number) && bold(title)
+            && !rows.iter().flat_map(cells).any(|c| c.x() > number.rt() && c.rt() < title.x())
+    };
+    let part = |r: &Rw| match &cells(r)[..] {
+        [c] => Part::Block(c.clone()),
+        _ => Part::Row(r.clone()),
+    };
+    parts.into_iter().flat_map(|d| {
+        let Part::Table(t) = &d else { return vec![d] };
+        let rows: Vec<Rw> = t.r().rows.clone();
+        if t.r().slots.is_some() || rows.len() < 2 {
+            return vec![d];
+        }
+        let headings: Vec<bool> = rows.iter().map(|r| is_heading(r, &rows)).collect();
+        if !headings.contains(&true) || headings.windows(2).any(|h| h[0] && h[1]) {
+            return vec![d];
+        }
+        let single = |n: usize| cells(&rows[n]).len() == 1;
+        let title = |n: usize| single(n) && bold(&cells(&rows[n])[0]);
+        // the rows before `first` and from `last` onward are removed
+        let first = headings.iter().position(|h| *h).filter(|&n| (0..n).all(title)).map_or(0, |n| n + 1);
+        let end = (0..rows.len()).rev().take_while(|&n| headings[n] || single(n)).last().unwrap_or(rows.len());
+        let last = (end.max(first)..rows.len()).find(|&n| headings[n])
+            .map_or(rows.len(), |n| (first..n).rev().take_while(|&m| title(m)).last().unwrap_or(n));
+        if first == 0 && last == rows.len() {
+            return vec![d];
+        }
+        let mut out: Vec<Part> = rows[..first].iter().map(part).collect();
+        match &rows[first..last] {
+            [] => {}
+            [r] => out.push(part(r)),
+            [r, rest @ ..] => {
+                let table = Table::of(r.clone(), t.r().passes);
+                for r in rest {
+                    table.w().add(r.clone());
+                }
+                out.push(Part::Table(table));
+            }
+        }
+        out.extend(rows[last..].iter().map(part));
+        out
+    }).collect()
+}
+
+/// Whether the two parts of a line are the number and the title of a heading. The number is a word followed by a number or
+/// a letter (heading_number): "Item 1B.", "Appendix A". The title begins with a letter, an opening bracket or a quotation
+/// mark, has a word of at least two letters, and does not begin with a word and a number itself.
+pub fn numbered_heading(number: &[String], title: &[String]) -> bool {
+    heading_number(number) && !heading_number(&title[..title.len().min(2)])
+        && title.first().is_some_and(|w| w.chars().next().is_some_and(|c| c.is_alphabetic() || "([\"“«".contains(c)))
+        && title.iter().any(|w| w.chars().filter(|c| c.is_alphabetic()).count() > 1)
+}
+
+/// The words are a word followed by a number of at most three digits, with or without a letter after it, a Roman numeral
+/// or a capital letter: "Item 1B.", "NOTE 7:", "Part II", "Appendix A". Four digits are often a year, as in the page
+/// header "Acme 2008<tab>Notes".
+fn heading_number(words: &[String]) -> bool {
+    let [word, number] = words else { return false };
+    let number = number.trim_end_matches(['.', ':', ')']);
+    let digits = number.trim_end_matches(|c: char| c.is_alphabetic());
+    let counted = matches!(digits.chars().count(), 1..=3) && digits.chars().all(unicode::isdigit) && number.chars().count() <= digits.chars().count() + 1
+        || !number.is_empty() && number.chars().all(|c| "IVXLC".contains(c))
+        || number.chars().count() == 1 && number.chars().all(char::is_uppercase);
+    word.trim_end_matches('.').chars().count() > 1 && word.trim_end_matches('.').chars().all(char::is_alphabetic) && counted
+}
+
+/// Moves the last row of a table, or a single row, to the paragraph below it if the row is the first line of that
+/// paragraph, and returns the parts. A wide space in the line, after an inline heading or in a justified paragraph, can
+/// be aligned with a column gap of the table above: »Hedging activities. | The oil and gas prices that the Company
+/// reports …«. The rows above it are then examined in the same way, because a paragraph can have several such lines.
+///
+/// The row is the first line of the paragraph if all of these conditions hold:
+///
+/// - Each cell is one box, all of them are on the same line of the page, and no vertical rule is between them. No cell
+///   and no line of the paragraph is a formula, is rotated or has a frame.
+/// - It has more than two words per cell on average, and more than half of its words have letters. The first cell is
+///   not a bullet, and the last cell is not a single number without punctuation after it, as the page number in a table
+///   of contents is.
+/// - It is not a list item of two cells, a marker and its text, below another item. Not all of its words are in a
+///   monospace font: the spaces in the output of a program are its columns.
+/// - The paragraph has at least two lines. The distance from the row to its first line is equal to the median distance
+///   between its lines, within EDGE_NOISE line heights, and no rule is between them.
+/// - The row begins at the left edge of the paragraph, or is indented by at most HANG line heights. It is full: the
+///   first word of the next line would not fit after it. It can be longer than the lines of the paragraph if each of
+///   those, except the last, was full at that width too. EDGE_NOISE line heights are allowed at both edges.
+/// - The last cell and the first line of the paragraph have the same style. The paragraph is after the row in the
+///   extraction order, and no words of the rows above are between the two.
+pub fn first_lines(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule]) -> Vec<Part> {
+    let is_first_line = |row: &Rw, rest: &[Rw], paragraph: &Blk| -> bool {
+        let cells = row.r().cells.clone();
+        let lines = py::sorted_by_key(paragraph.r().boxes.iter().cloned(), |x| -x.baseline());
+        if cells.len() < 2 || lines.len() < 2 || cells.iter().any(|c| c.r().boxes.len() != 1) || lines.iter().any(|x| x.r().words.is_empty()) {
+            return false;
+        }
+        let plain = |b: &Blk| {
+            let b = b.r();
+            b.frame.is_none() && b.formula.is_none() && b.reach.is_none() && b.boxes.iter().all(|x| x.r().turned == 0.0 && !x.r().formula_box && !x.r().words.is_empty())
+        };
+        if !cells.iter().all(&plain) || !plain(paragraph) {
+            return false;
+        }
+        let boxes: Vec<Bx> = cells.iter().map(|c| c.r().boxes[0].clone()).collect();
+        let words: Vec<crate::layout::Wd> = boxes.iter().flat_map(|x| x.r().words.clone()).collect();
+        // the word of a cell that has only one
+        let one_word = |b: &Blk| -> Option<crate::layout::Wd> {
+            let ws: Vec<crate::layout::Wd> = b.r().boxes.iter().flat_map(|x| x.r().words.clone()).collect();
+            (ws.len() == 1).then(|| ws[0].clone())
+        };
+        let drawn = |w: &crate::layout::Wd| w.r().raw.as_ref().is_some_and(|c| crate::records::yes(c.r().drawn));
+        let bullet = |w: &crate::layout::Wd| drawn(w) || !w.r().text.chars().any(char::is_alphanumeric);
+        // »120«, and not »2013,« within a sentence
+        let whole_number = |w: &crate::layout::Wd| crate::heads::number(&w.r().text) && !w.r().text.ends_with([',', '.', ';']);
+        // »(2)«, »b.« or, in any script, one word in parentheses
+        let item_marker = |b: &Blk| one_word(b).is_some_and(|w| crate::write::list_marker(&w) || w.r().text.starts_with('(') && w.r().text.ends_with(')'));
+        if one_word(&cells[0]).is_some_and(|w| bullet(&w)) || one_word(&cells[cells.len() - 1]).is_some_and(|w| whole_number(&w)) {
+            return false;
+        }
+        if cells.len() == 2 && item_marker(&cells[0]) && rest.last().is_some_and(|r| r.r().cells.first().is_some_and(&item_marker)) {
+            return false;
+        }
+        if words.iter().all(|w| w.r().raw.as_ref().is_some_and(|c| c.r().mono == Some(true))) {
+            return false;
+        }
+        let lettered = words.iter().filter(|w| w.r().text.chars().any(char::is_alphabetic)).count();
+        if boxes.iter().any(|x| x.r().line().id() != boxes[0].r().line().id()) || words.len() <= 2 * cells.len() || 2 * lettered <= words.len() {
+            return false;
+        }
+        let (first, last) = (&lines[0], &boxes[boxes.len() - 1]);
+        let lh = first.lh();
+        let pitch = py::median(lines.windows(2).map(|p| p[0].baseline() - p[1].baseline()).collect::<Vec<_>>());
+        if (last.baseline() - first.baseline() - pitch).abs() > EDGE_NOISE * lh || crate::parts::style_key(&last.r()) != crate::parts::style_key(&first.r()) {
+            return false;
+        }
+        let (left, right) = (py::min_of(lines.iter().map(|x| x.x())), py::max_of(lines.iter().map(|x| x.rt())));
+        let indent = cells[0].x() - left;
+        let space = words.windows(2).map(|w| w[1].r().x - w[0].r().r).filter(|&s| s > 0.0).fold(f64::INFINITY, f64::min);
+        let next = first.r().words[0].clone();
+        // where a line would end with the first word of the line below it
+        let with_next = |end: f64, below: &Bx| end + if space.is_finite() { space } else { 0.0 } + below.r().words[0].r().r - below.r().words[0].r().x;
+        let full = with_next(last.rt(), first) > right;
+        let limit = py::min_of(lines.windows(2).map(|p| with_next(p[0].rt(), &p[1])));
+        if indent < -EDGE_NOISE * lh || indent > HANG * lh || last.rt() > py::max(right, limit) + EDGE_NOISE * lh || !full {
+            return false;
+        }
+        let ruled = boxes.windows(2).any(|p| verticals.iter().any(|&(v, b, t)| p[0].rt() <= v && v <= p[1].x() && b < last.top() && t > last.baseline()));
+        let (end, begin) = (words[words.len() - 1].r().soi, next.r().soi);
+        let written = rest.iter().flat_map(|r| r.r().cells.clone()).flat_map(|c| c.r().boxes.clone()).flat_map(|x| x.r().words.clone()).any(|w| end < w.r().soi && w.r().soi < begin);
+        !ruled && end < begin && !written && !ruled_off(&cells, std::slice::from_ref(paragraph), horizontals)
+    };
+    let mut out: Vec<Part> = vec![];
+    for d in parts {
+        let Some(mut paragraph) = d.block().cloned() else {
+            out.push(d);
+            continue;
+        };
+        loop {
+            let rows: Vec<Rw> = match out.last() {
+                Some(Part::Row(r)) => vec![r.clone()],
+                Some(Part::Table(t)) if t.r().slots.is_none() && !t.r().passes && !t.r().cut => t.r().rows.clone(),
+                _ => break,
+            };
+            let Some((row, rest)) = rows.split_last() else { break };
+            if !is_first_line(row, rest, &paragraph) {
+                break;
+            }
+            let boxes: Vec<Bx> = row.r().cells.iter().map(|c| c.r().boxes[0].clone()).collect();
+            let words = boxes.iter().flat_map(|x| x.r().words.clone()).collect();
+            // the line keeps the id of the box of its first cell, because a line number refers to its line by that id
+            let line = Rec::new(Box_ { words, ..boxes[0].r().clone() });
+            let lines = std::iter::once(line).chain(paragraph.r().boxes.iter().cloned()).collect();
+            paragraph = crate::parts::replaced(&paragraph, lines);
+            out.pop();
+            if !rest.is_empty() {
+                out.push(part_of(rest, false));
+            }
+        }
+        out.push(Part::Block(paragraph));
+    }
+    out
 }
 
 /// The parts, with a line of running text that was cut over a table's columns as text before the table or after it:
@@ -3957,8 +5086,32 @@ pub fn in_grids(parts: Vec<Part>, grids: &[(Tb, HashSet<u64>, bool)]) -> Vec<Par
 /// (head_rows): set apart by a look, or words over numbers - not the ages and rates »81+ | 3.00%« of a column of
 /// commissions whose first cells stand once over several rows. The table ends right over that head, where the air over
 /// it is as above, and not higher up: the net asset values under the classes B stay under them, and do not go to the
-/// classes E of the head below them, where more air stands over them than over that head. A table in a grid is cut by
-/// its rules.
+/// classes E of the head below them, where more air stands over them than over that head.
+///
+/// Where a row of the head is repeated, the rows from the cut up to the repeated row have no amounts other than years, and
+/// the row has a cell after the first that is not a number, or is a year or a date.
+///
+/// A table is also divided above a row that repeats the column headings of its first rows, at least two rows below them and
+/// with a row below it that has text after its first cell. Their styles and first cells can be different: "December 31, 2008
+/// | Gross | Net" in bold and "December 31, 2007 | Gross | Net" in regular type, each above the same row labels. No larger
+/// gap above the row is needed. At least two of the headings are names, dates or years and not other numbers: "1
+/// [Reference] | NA" is a row of values. One of these conditions has to be met:
+///
+///   - More than half of the rows with these headings are header rows (head_rows), and the first matching row is one, or is
+///     the first row with text after its first cell.
+///   - The first matching row is the first row with text after its first cell, with at least two rows between it and the
+///     repeated row, and it has at least three different headings, all with letters and without digits: "December 31, 2014 |
+///     Valuation Technique | Unobservable Input | Range".
+///   - All the headings are years, and the nearest rows above and below with text after their first cells are not. The same
+///     years are in another row of the table, at least two rows away, which does not have to be one of its first rows: "As of
+///     December 31, | 2007 | 2006" below the values of "2007 | 2006 | 2005" starts a new table at each occurrence.
+///
+/// In the first two cases no other row has one of the headings as a value: "Open | High | Pending" can be repeated in a list
+/// of tasks. Header rows and titles immediately above the repeated row are included in the new table: "Options Outstanding |
+/// Options Exercisable", "(in millions)". If there are none, but there is a header row above the first column headings, that
+/// row is taken to apply to both parts, and they stay one table: "Quarter" above "2013 | 1st | 2nd" and "2012 | 1st | 2nd".
+///
+/// A table in a grid is cut by its rules.
 pub fn head_again(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fills: &[FillBox]) -> Vec<Part> {
     let mut out: Vec<Part> = vec![];
     for d in parts {
@@ -4016,14 +5169,97 @@ pub fn head_again(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
         // under a table, whose columns stand at other places
         let texts = |i: usize| -> Vec<&String> { rows[i].1[1..].iter().zip(&rows[i].2[1..]).filter(|(_, f)| f.truthy()).map(|(c, _)| c).collect() };
         let again = |i: usize, j: usize| rows[i].1[0] == rows[j].1[0] && texts(i).len() >= 2 && texts(i) == texts(j);
+        // the header rows (head_rows) of the rows from a up to b
+        let told = |a: usize, b: usize| -> Vec<usize> {
+            let part: Vec<(Rw, Vec<Field>)> = rows[a..b].iter().map(|(r, _, f)| (r.clone(), f.clone())).collect();
+            crate::heads::head_rows(&part, horizontals).into_iter().map(|k| a + k).collect()
+        };
+        // the text of each row's cells after the first, without styles, and without cells that have no letter, digit or
+        // currency symbol: the column headings of 2014 can be bold and those of 2013 in regular type
+        let columns: Vec<Vec<String>> = (0..rows.len()).map(|i| {
+            texts(i).iter().map(|c| crate::heads::plain(c).split_whitespace().collect::<Vec<_>>().join(" ")).filter(|c| says(c)).collect()
+        }).collect();
+        // each row from k up to the column headings in row j is a header row or has no text after its first cell
+        let belongs = |k: usize, j: usize, end: usize| (k..j).all(|x| columns[x].is_empty() || told(x, end).contains(&x));
+        // row k, above the column headings in row j, is part of the same table as they are: a header row, or a title in the
+        // first cell only, but not a note that follows its marker, "(a) | Restated"
+        let above_headings = |k: usize, j: usize, end: usize| {
+            let cells = &rows[k].0.r().cells;
+            if columns[k].is_empty() { says(&rows[k].1[0]) && !cells.first().is_some_and(is_marker) } else { [k, j].iter().all(|x| told(k, end).contains(x)) }
+        };
+        // the number of the row's cells after the first that have a name, a date or a year and not another number, without
+        // the text in brackets: "1 [Reference] | NA" has one name
+        let names = |i: usize| -> usize {
+            let name = |t: &str| {
+                let (mut depth, mut own) = (0, String::new());
+                for c in t.chars() {
+                    match c {
+                        '(' | '[' => depth += 1,
+                        ')' | ']' => depth = (depth - 1).max(0),
+                        _ if depth == 0 => own.push(c),
+                        _ => {}
+                    }
+                }
+                crate::heads::yeared(&own) || dated(&own) || says(&own) && !crate::heads::number(&own)
+            };
+            columns[i].iter().filter(|t| name(t)).count()
+        };
+        // each of the row's cells after the first is a number other than a year or a date
+        let numbers = |i: usize| columns[i].iter().all(|t| crate::heads::number(t) && !crate::heads::yeared(t) && !dated(t));
+        // a row of values: one of its cells after the first is an amount other than a year
+        let values = |i: usize| columns[i].iter().any(|t| valued(t) && !year(t));
+        // the rows with the same column headings, at least two
+        let mut alike: HashMap<&Vec<String>, Vec<usize>> = HashMap::default();
+        for (i, c) in columns.iter().enumerate().filter(|(i, c)| c.len() >= 2 && names(*i) >= 2) {
+            alike.entry(c).or_default().push(i);
+        }
+        let years = |i: usize| columns[i].iter().all(|t| year(t));
+        // The first row of the new table, row j or one above it, if row j repeats column headings (see above). The rows from
+        // base are one table so far, and hs are its first rows with text after their first cells (heads).
+        let headings_again = |base: usize, j: usize, hs: &[usize]| -> Option<usize> {
+            let same = alike.get(&columns[j]).filter(|s| s.iter().any(|&i| i.abs_diff(j) >= 2))?;
+            let (&top, &last) = (hs.first()?, hs.last()?);
+            let below = (j + 1..rows.len()).find(|&k| !columns[k].is_empty())?;
+            let above = (base..j).rev().find(|&k| !columns[k].is_empty())?;
+            let next = |i: usize| same.iter().copied().find(|&k| k > i).unwrap_or(rows.len());
+            let end = next(j);
+            // whether row i, which row j repeats, has the column headings of the rows below it
+            let is_header = |i: usize| {
+                let headings = &columns[i];
+                let used = (base..rows.len()).filter(|k| same.binary_search(k).is_err()).any(|k| columns[k].iter().any(|c| headings.contains(c)));
+                let words = i == top && j > i + 2 && headings.iter().collect::<HashSet<_>>().len() >= 3
+                    && headings.iter().all(|t| t.chars().any(unicode::isalpha) && !t.chars().any(|c| c.is_ascii_digit()));
+                let rows_alike: Vec<usize> = same.iter().copied().filter(|&k| k == i || k >= j).collect();
+                let headers = rows_alike.iter().filter(|&&k| if k == i { told(base, j).contains(&k) } else { told(k, next(k)).contains(&k) }).count();
+                !used && (words || (i == top || told(base, j).contains(&i)) && 2 * headers > rows_alike.len())
+            };
+            let i = same.iter().copied().find(|&i| i >= base)
+                .filter(|&i| same.iter().find(|&&k| k > i + 1) == Some(&j) && i <= last + 1 && is_header(i))
+                .or((years(j) && !years(below) && !years(above)).then_some(top)).filter(|&i| i + 1 < j)?;
+            let mut start = j;
+            while start - 1 > i + 1 && above_headings(start - 1, j, end) {
+                start -= 1;
+            }
+            // a header row above the first column headings, and none above the repeated ones: it applies to both parts, and
+            // this is one table
+            if start == j && told(base, j).iter().any(|&h| h < i && !columns[h].is_empty()) {
+                return None;
+            }
+            Some(end_in(i + 1, i + 2, j).filter(|&k| belongs(k, j, end)).unwrap_or(start))
+        };
         let mut starts: Vec<usize> = vec![0];
         loop {
             let base = starts[starts.len() - 1];
             let hs = heads(base);
-            let mut cut = hs.iter().find_map(|&i| {
+            let mut cut = hs.iter().filter(|&&i| !numbers(i)).find_map(|&i| {
                 let j = (i + 2..rows.len()).find(|&j| rows[j].1 == rows[i].1 || again(i, j))?;
-                end_in(i + 1, i + 2, j)
+                end_in(i + 1, i + 2, j).filter(|&k| !(k..j).any(&values))
             });
+            // repeated column headings with a different first cell, in another style, or with no larger gap above them than
+            // above other rows
+            if cut.is_none() {
+                cut = (base + 2..rows.len()).find_map(|j| headings_again(base, j, &hs));
+            }
             // the names of the rows under the head again, the first two in their order, under a head of their own
             if let Some(b) = hs.last().map(|&i| i + 1).filter(|&b| cut.is_none() && b + 1 < rows.len() && named(b) && named(b + 1)) {
                 if let Some(j) = (b + 2..rows.len() - 1).find(|&j| rows[j].1[0] == rows[b].1[0] && rows[j + 1].1[0] == rows[b + 1].1[0]) {
@@ -4035,9 +5271,8 @@ pub fn head_again(parts: Vec<Part>, verticals: &[Rule], horizontals: &[Rule], fi
                     let m = (0..).take_while(|&x| b + x < h && j + x < rows.len() && named(b + x) && rows[j + x].1[0] == rows[b + x].1[0]).count();
                     // a head as a table's head is told (head_rows), over the names again, from its row top on
                     let head_from = |top: usize| -> bool {
-                        let part: Vec<(Rw, Vec<Field>)> = rows[top..j + m].iter().map(|(r, _, f)| (r.clone(), f.clone())).collect();
-                        let said = crate::heads::head_rows(&part, horizontals);
-                        said.first() == Some(&0) && said.contains(&(h - top))
+                        let said = told(top, j + m);
+                        said.first() == Some(&top) && said.contains(&h)
                     };
                     let top = if h - 1 > b && rows[h - 1].1[1..].iter().any(|c| says(c)) && head_from(h - 1) {
                         Some(h - 1)

@@ -67,6 +67,8 @@ pub struct struct_fpdf_bitmap_t__ { _opaque: [u8; 0] }
 #[repr(C)]
 pub struct struct_fpdf_clippath_t__ { _opaque: [u8; 0] }
 #[repr(C)]
+pub struct struct_fpdf_bookmark_t__ { _opaque: [u8; 0] }
+#[repr(C)]
 pub struct struct_fpdf_dest_t__ { _opaque: [u8; 0] }
 #[repr(C)]
 pub struct struct_fpdf_document_t__ { _opaque: [u8; 0] }
@@ -118,6 +120,7 @@ pub type FPDF_DWORD = c_ulong;
 pub type FPDF_LINK = *mut struct_fpdf_link_t__;
 pub type FPDF_ACTION = *mut struct_fpdf_action_t__;
 pub type FPDF_DEST = *mut struct_fpdf_dest_t__;
+pub type FPDF_BOOKMARK = *mut struct_fpdf_bookmark_t__;
 
 pub const DuplexFlipLongEdge: c_int = 3;
 pub const DuplexFlipShortEdge: c_int = 2;
@@ -707,6 +710,11 @@ unsafe extern "C" {
     pub fn FPDFBitmap_GetHeight(a0: FPDF_BITMAP) -> c_int;
     pub fn FPDFBitmap_GetStride(a0: FPDF_BITMAP) -> c_int;
     pub fn FPDFBitmap_GetFormat(a0: FPDF_BITMAP) -> c_int;
+    pub fn FPDFBookmark_GetFirstChild(a0: FPDF_DOCUMENT, a1: FPDF_BOOKMARK) -> FPDF_BOOKMARK;
+    pub fn FPDFBookmark_GetNextSibling(a0: FPDF_DOCUMENT, a1: FPDF_BOOKMARK) -> FPDF_BOOKMARK;
+    pub fn FPDFBookmark_GetTitle(a0: FPDF_BOOKMARK, a1: *mut c_void, a2: c_ulong) -> c_ulong;
+    pub fn FPDFBookmark_GetDest(a0: FPDF_DOCUMENT, a1: FPDF_BOOKMARK) -> FPDF_DEST;
+    pub fn FPDFBookmark_GetAction(a0: FPDF_BOOKMARK) -> FPDF_ACTION;
     pub fn FPDFLink_Enumerate(a0: FPDF_PAGE, a1: *mut c_int, a2: *mut FPDF_LINK) -> FPDF_BOOL;
     pub fn FPDFLink_GetAnnotRect(a0: FPDF_LINK, a1: *mut FS_RECTF) -> FPDF_BOOL;
     pub fn FPDFLink_GetAction(a0: FPDF_LINK) -> FPDF_ACTION;

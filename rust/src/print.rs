@@ -127,6 +127,8 @@ pub struct Head {
     pub modified: String,
     pub media_type: String,
     pub source: String,
+    /// the PDF's outline: it is not written, it is one of the things the levels of the headings are found from (levels)
+    pub outline: Vec<crate::outline::Entry>,
 }
 
 impl Head {
@@ -145,6 +147,7 @@ impl Head {
             modified: text("ModDate"),
             media_type: "application/pdf".into(),
             source: crate::file::sha256_hex(data),
+            outline: doc.map(crate::outline::entries).unwrap_or_default(),
         }
     }
 }
@@ -271,7 +274,7 @@ pub fn page_texts(path: &Path, o: crate::file::Opened) -> Result<(Head, Vec<Page
 pub fn document_of(path: &Path) -> Result<String, Unreadable> {
     let data = crate::file::bytes_of(path)?;
     let (head, pages) = page_texts(path, crate::file::opened_from(path, data)?)?;
-    Ok(document(&head, &pages, &crate::heads::marks(&pages)))
+    Ok(document(&head, &pages, &crate::heads::marks(&pages, &head.outline)))
 }
 
 /// The fonts the pages read in a document may have used before it is opened anew (Reader::read): pdfium keeps each font
@@ -426,8 +429,8 @@ fn serve(path: &Path, answer: &dyn Fn(&Reader, &[u8]) -> Vec<u8>) {
 }
 
 /// What the reader takes a section to be. This is a guess, not a verdict. Header is the page's running head, written as
-/// <header>; Footer is its footer, written as <footer>; Heading(n) is a heading whose style ranks n among the
-/// document's heading styles, from 1 to 6, written as <hn>. The printer only writes the marks it is given: heads::marks
+/// <header>; Footer is its footer, written as <footer>; Heading(n) is a heading of level n in the
+/// document, from 1 to 6, written as <hn>. The printer only writes the marks it is given: heads::marks
 /// decides them from the whole document before printing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mark {
