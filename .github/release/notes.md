@@ -1,5 +1,6 @@
 Improvements:
 
-- Heading levels are based on the whole document, including numbering, bookmarks, and tags.
-- Numbered headings, such as "Item 1A", are marked as headings and are no longer included in tables.
-- Fewer tables are split or merged by mistake, and more column headings are detected.
+- More headings are detected: directly above other headings, tables and figures, at the bottom of a page or column, in columns side by side, and titles of several lines.
+- Fewer false headings: dates, codes, web addresses, lines in brackets, whole sentences and figure captions.
+- Heading levels follow the numbering for headings that look the same, such as "Part II", "Item 5" and "(a)".
+- Numbered headings are no longer included as table rows or list items in more cases.

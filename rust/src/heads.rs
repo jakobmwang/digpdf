@@ -486,14 +486,39 @@ pub const IMAGE: u8 = 6;
 
 /// A heading is short: this many lines at most.
 pub const SHORT: usize = 3;
+/// A title in bold type MUCH_LARGER than the document's text can have this many lines: the full name of a law.
+const LONG_TITLE: usize = 8;
+/// The foot of a page begins at this height, in thousandths of the page's height from the top.
+const FOOT: i64 = 900;
+/// A sentence has at least this many words.
+const SENTENCE: usize = 10;
+/// A line that ends with a colon and introduces the text below it has at least this many words.
+const CLAUSE: usize = 4;
+/// The gap between two lines of a paragraph is at most this part of a line's height.
+const CLOSE: f64 = 0.5;
 /// It is set larger than the text it heads by LARGER at least, and where it is no larger, it is told by its weight
 /// or its line only if it is not set smaller than SMALLER of that text.
 pub const LARGER: f64 = 1.05;
+/// A document has running text if at least one in PROSE of its letters and digits is in it.
+const PROSE: usize = 50;
+/// Without running text on its pages to compare with, a title in ordinary type is this much larger than the document's text.
+const MUCH_LARGER: f64 = 1.3;
 const SMALLER: f64 = 0.9;
 /// The text it heads has this many letters at least.
 const SOME: usize = 10;
+/// The text below a line in the style of a heading has this many letters at least: »None.«
+const FEW: usize = 4;
 /// The same height on two pages: within this much of the grid's 1000.
 pub const SAME_HEIGHT: i64 = 25;
+/// A style is a heading style, although running text has it too, if there are at least MOSTLY headings in it for each such text.
+const MOSTLY: usize = 8;
+
+/// The style of a document's headings: at least COMMON of them have it.
+const COMMON: usize = 3;
+
+/// A label or running head is at the same height on at least one in REPEATED of the pages that have its text, and on two other
+/// pages at least.
+const REPEATED: usize = 2;
 /// The levels a heading can have, as HTML has six: a heading further down has the last.
 const RANKS: usize = 6;
 
@@ -619,8 +644,10 @@ pub fn shown(body: &[crate::writer::Item], visual: bool, box_: (i64, i64, i64, i
     drawn.retain(|(z, _)| crate::words::half_point(Some(*z)) == Some(rounded));
     let letters: i64 = drawn.iter().map(|(_, n)| n).sum();
     s.drawn = if letters > 0 { drawn.iter().map(|(z, n)| z * *n as f64).sum::<f64>() / letters as f64 } else { rounded };
-    if kind == TEXT && strs <= SHORT {
+    if kind == TEXT && strs <= LONG_TITLE {
         s.text = body.iter().filter_map(|x| if let Item::Str(t) = x { Some(plain(t)) } else { None }).collect::<Vec<_>>().join("\n");
+    }
+    if kind == TEXT && strs <= SHORT {
         s.centred = if across { None } else { lines_centred(boxes) };
     }
     s
@@ -658,6 +685,38 @@ fn lines_centred(boxes: &[crate::layout::Bx]) -> Option<bool> {
     } else {
         None
     }
+}
+
+/// The round brackets, in Latin and in East Asian text.
+const BRACKETS: [char; 4] = ['(', ')', '（', '）'];
+
+/// The marks a quotation can end with.
+const QUOTES: [char; 6] = ['"', '”', '“', '’', '»', '«'];
+
+/// Whether a text is a whole sentence: it has at least SENTENCE words, half of them or more begin with a lowercase letter, and
+/// it ends with a full stop or another mark that a title does not end with, also before a closing quotation mark. Without that
+/// mark it has at least twice as many words, and three in four of them begin with a lowercase letter.
+fn whole_sentence(t: &str) -> bool {
+    let words = t.split_whitespace().count();
+    let lower = t.split_whitespace().filter(|w| w.starts_with(char::is_lowercase)).count();
+    let end = t.trim_end().trim_end_matches(QUOTES);
+    words >= SENTENCE && 2 * lower >= words && end.ends_with(['.', ';', ',', ':', '—']) || words >= 2 * SENTENCE && 4 * lower >= 3 * words
+}
+
+/// Whether a text can be a title. It is not one if it:
+///
+/// - is a whole sentence (whole_sentence).
+/// - begins with a word of two or more lowercase letters, like a line that continues the one before it.
+/// - begins with a check box.
+/// - is a web address that begins with "www.".
+/// - stands in brackets as a whole: it is a note to the title above it, such as "(in thousands)". In a text that is read from
+///   the right the first bracket can be the closing one.
+fn titled(t: &str) -> bool {
+    let words = t.split_whitespace().count();
+    let first = t.split_whitespace().next().unwrap_or("");
+    !whole_sentence(t) && !(first.chars().count() > 1 && first.chars().all(char::is_lowercase)) && !first.starts_with(['☐', '☑', '☒'])
+        && !(words == 1 && first.to_lowercase().starts_with("www."))
+        && !(t.trim().starts_with(BRACKETS) && t.trim().ends_with(BRACKETS) && t.matches(BRACKETS).count() == 2)
 }
 
 /// The headings among a document's sections, each with its level in the document, from 1, the highest, to RANKS
@@ -700,8 +759,13 @@ fn lines_centred(boxes: &[crate::layout::Bx]) -> Option<bool> {
 ///     from the table's, and stands over the table as a whole (over_whole) - a table that begins there, with a head row
 ///     of its own (Sect.headed): a part of a table that runs on has none, and the bold line over it is the table's own
 ///     row, a group's label the table's reading left out (»Debt Summary:« under the column heads, »CURRENT ASSETS«).
-///   - A head over a heading it outranks - larger, or bold where the heading under it is not - also where that
-///     heading has fewer than SOME letters (»NOTE 6. GOODWILL AND INTANGIBLE ASSETS« over »Goodwill«).
+///   - A heading directly above another heading, also where that one has fewer than SOME letters (»NOTE 6. GOODWILL AND
+///     INTANGIBLE ASSETS« over »Goodwill«). It is larger than that heading, or bold where that heading is not. Or it
+///     looks the same: at least as large, as bold and in the same colour, and it is bold, underlined or in capitals
+///     (»PART II« over »ITEM 5. MARKET FOR REGISTRANT'S COMMON EQUITY«). A link in blue over a black heading does not look
+///     the same (»Table of Contents«). A line that looks the same is not a heading where the distance to that heading is
+///     more than twice the distance to the text above it (the last line of a paragraph, set in bold type), or where its
+///     text is not that of a title (titled).
 ///
 /// And where the file says of itself what its headings are (the file's own tags may be heard, as long as the other
 /// signals keep their weight), a section it tags as a heading - nine in ten of its letters and digits under an H or H1
@@ -783,17 +847,23 @@ pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>], outlin
     let paragraphs = most(&[TEXT]);
     // running text: a paragraph of more than SHORT lines, a list, a code block; and the size most of the document's
     // running text is set in
-    let runs_on = |t: &Sect| t.kind == LIST || t.kind == PRE || t.kind == TEXT && t.lines > SHORT;
+    let long = |t: &Sect| t.kind == LIST || t.kind == PRE || t.kind == TEXT && t.lines > SHORT;
     let mut running_sizes: IndexMap<i64, usize> = IndexMap::default();
-    for s in pages.iter().flatten().flatten().filter(|s| s.size > 0.0 && runs_on(s)) {
+    for s in pages.iter().flatten().flatten().filter(|s| s.size > 0.0 && long(s)) {
         *running_sizes.entry(half(s.size)).or_default() += s.said;
     }
-    let prose = crate::py::max_by_key(running_sizes.iter(), |(_, n)| **n).map_or(0.0, |(z, _)| *z as f64 / 2.0);
+    // two notes in 50 pages of tables are not the document's running text
+    let said: usize = pages.iter().flatten().flatten().map(|s| s.said).sum();
+    let enough = PROSE * running_sizes.values().sum::<usize>() >= said;
+    let prose = crate::py::max_by_key(running_sizes.iter(), |(_, n)| **n).filter(|_| enough).map_or(0.0, |(z, _)| *z as f64 / 2.0);
     // the paragraphs of a document without running text may be little more than its titles, and a title would be measured
     // against itself: paragraphs and tables are measured together, and that size is used where it is smaller
     let with_tables = if prose <= 0.0 { most(&[TEXT, TABLE]) } else { paragraphs };
     let by_tables = with_tables < paragraphs;
     let body = if by_tables { with_tables } else { paragraphs };
+    // a title of more lines than other headings have: in bold type much larger than the text
+    let long_title = |s: &Sect| s.kind == TEXT && s.lines > SHORT && s.lines <= LONG_TITLE && prose > 0.0 && s.size >= MUCH_LARGER * body.max(prose) && wholly(s.bold, s);
+    let runs_on = |t: &Sect| long(t) && !long_title(t);
     // where a short paragraph's text stands, page by page
     let mut places: crate::maps::HashMap<String, Vec<(usize, usize)>> = Default::default();
     for (p, secs) in pages.iter().enumerate() {
@@ -806,31 +876,87 @@ pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>], outlin
         }
     }
     let wide = |a: &Sect, b: &Sect| a.box_.2.min(b.box_.2) - a.box_.0.max(b.box_.0) > 0;
-    let short = |s: &Sect| s.kind == TEXT && s.size > 0.0 && s.said >= 2 && s.alpha > 0 && s.lines <= SHORT;
-    // a link, all of it: it says where something stands, and heads nothing by standing over it
-    let linked = |s: &Sect| wholly(s.linked, s);
+    // a line in brackets, all of it: a note to the title above it, such as "(in thousands)"
+    let bracketed = |s: &Sect| s.kind == TEXT && s.lines == 1 && {
+        let x = s.text.trim();
+        x.starts_with(['(', '（', '[']) && x.find([')', '）', ']']).is_some_and(|k| x[k..].chars().count() == 1)
+    };
+    // a date, a code or a reference: after its section number it has at least five digits, more digits than letters, and either no word,
+    // "PCT/US2001/012345", or two numbers next to each other in a line not much larger than the text, "May 8, 2024". "2012"
+    // and "2013 versus 2012" can be headings
+    let coded = |s: &Sect| {
+        let text = s.text.split('\t').filter(|x| !number_part(x)).collect::<Vec<_>>().join(" ");
+        let text = text.trim();
+        let text = text.split_once(' ').filter(|(first, _)| crate::tables::section_number(first).is_some()).map_or(text, |(_, rest)| rest);
+        let (digits, letters) = text.chars().fold((0, 0), |(d, l), c| (d + c.is_numeric() as usize, l + c.is_alphabetic() as usize));
+        let word = |w: &str| w.chars().count() > 3 || w.chars().count() > 1 && w.chars().any(char::is_lowercase);
+        let next_to_each_other = || {
+            let gaps: Vec<&str> = text.split(|c: char| c.is_numeric()).collect();
+            gaps.len() > 2 && gaps[1..gaps.len() - 1].iter().any(|g| !g.is_empty() && g.chars().all(|c| c == ',' || c.is_whitespace()))
+        };
+        digits > 4 && digits > letters
+            && (!text.split(|c: char| !c.is_alphabetic()).any(word) || s.size < MUCH_LARGER * body && next_to_each_other())
+    };
+    // the last line of a sentence begins with a word in lowercase letters and ends with a full stop: "maintenance payments."
+    let rest = |s: &Sect| s.text.trim_end().ends_with('.') && !s.text.trim_end().ends_with("..")
+        && s.text.split_whitespace().next().is_some_and(|w| w.chars().count() > 1 && w.trim_end_matches('.').chars().all(char::is_lowercase));
+    // a line in the size of the text that ends with a slash goes on in the next line: "Postnummer og postdistrikt /" above
+    // "Postal code and district", the name of one field in two languages
+    let half_line = |s: &Sect| s.size < LARGER * body && s.text.trim_end().ends_with('/');
+    // a sentence in large type beside or within the text, such as a quotation: the title of a law has no full stop at its end
+    let quoted = |s: &Sect| whole_sentence(&s.text) && s.text.trim_end().trim_end_matches(QUOTES).ends_with('.');
+    // the number of a paragraph alone, "I.3.3", is no heading, and neither is a line in brackets
+    let short = |s: &Sect| s.kind == TEXT && s.size > 0.0 && s.said >= 2 && s.alpha > 0 && (s.lines <= SHORT || long_title(s) && !quoted(s)) && !bracketed(s) && !coded(s) && !rest(s) && !half_line(s)
+        && !crate::tables::section_number(&s.text).is_some_and(|ns| ns.len() > 1);
+    // a link (at least nine in ten of its letters) or a web address: it is not a heading because of what is below it
+    let address = |t: &str| !t.contains(char::is_whitespace) && (t.contains("://") || t.contains('@') || t.starts_with("www."));
+    let linked = |s: &Sect| wholly(s.linked, s) || address(s.text.trim());
     // the section under it, an image too where any
     let under = |p: usize, i: usize, any: bool| -> Option<usize> {
         let (secs, s) = (&pages[p], sect(p, i));
-        let is = |j: usize| secs[j].as_ref().is_some_and(|t| (any || t.kind != IMAGE) && wide(t, s));
+        // the number of a paragraph alone, "1.", "(1)" or "I.3.3": its text is a section of its own
+        let alone = |t: &Sect| t.kind == TEXT && t.lines == 1 && {
+            let x = t.text.trim();
+            x.strip_prefix('(').and_then(|x| x.strip_suffix(')')).or(x.strip_suffix('.')).is_some_and(|n| (1..=2).contains(&n.len()) && n.chars().all(|c| c.is_ascii_digit()))
+                || crate::tables::section_number(x).is_some_and(|ns| ns.len() > 1)
+        };
+        // the next section, not in bold, right below it and so far indented that it begins to the right of a short heading: "Fonts"
+        let indented = |j: usize| j == i + 1 && s.lines == 1 && {
+            let t = sect(p, j);
+            let (right, below) = (if s.mirror { s.box_.0 - t.box_.2 } else { t.box_.0 - s.box_.2 }, t.box_.1 - s.box_.3);
+            t.lines > 1 && t.kind != IMAGE && !boldly(t) && right >= 0 && right as f64 <= 2.0 * line_height(s) && below >= -1 && below as f64 <= 1.5 * line_height(s)
+        };
+        let is = |j: usize| secs[j].as_ref().is_some_and(|t| (any || t.kind != IMAGE) && (wide(t, s) || indented(j)) && !alone(t));
         (i + 1..secs.len()).find(|&j| is(j) && sect(p, j).box_.1 >= s.box_.1)
             .or_else(|| crate::py::min_by_key((0..secs.len()).filter(|&j| j != i && is(j) && sect(p, j).box_.1 >= s.box_.3 - 1), |&j| sect(p, j).box_.1))
     };
-    let weighty = |s: &Sect| wholly(s.bold, s) || wholly(s.underlined, s) || caps(s) && capital_word(&s.text);
+    // the date below a title, in the same style as the title: "DECEMBER 31, 2006, 2005 AND 2004"
+    let dated = |s: &Sect, t: &Sect| t.kind == TEXT && t.lines == 1 && half(t.size) == half(s.size) && t.looks == s.looks && coded(t);
+    // the section under it, below a line in brackets or a date
+    let past_note = |p: usize, i: usize| under(p, i, false).and_then(|j| if bracketed(sect(p, j)) || dated(sect(p, i), sect(p, j)) { under(p, j, false) } else { Some(j) });
+    let weighty = |s: &Sect| boldly(s) || wholly(s.underlined, s) || caps(s) && capital_word(&s.text);
+    // the size of its largest letters, if it is in capitals: small capitals are set smaller than the text around them, and so is
+    // most of the line (»II.6 RESPONSABILITÉ«)
+    let set = |s: &Sect| if caps(s) { s.size.max(s.top) } else { s.size };
+    // it can be a heading above text that is set a little smaller than the document's: »Abstract«, »REFERENCES«. A line in
+    // capitals that ends with a full stop and is not bold can be the last one of a reference: »NAACL.«
+    let over_smaller = |s: &Sect| weighty(s) && titled(&s.text) && (boldly(s) || !s.text.trim_end().ends_with('.'));
     // set apart from the section under it
     let apart = |s: &Sect, t: &Sect| {
         let sized = t.size > 0.0;
         sized && s.size >= LARGER * t.size
             || caps(s) && capital_word(&s.text) && !caps(t)
-            || !(sized && s.size < SMALLER * t.size)
-                && (wholly(s.bold, s) && !(t.looks & BOLD != 0 || wholly(t.bold, t)) || wholly(s.underlined, s) && !wholly(t.underlined, t))
+            || !(sized && set(s) < SMALLER * t.size)
+                && (boldly(s) && !(t.looks & BOLD != 0 || wholly(t.bold, t)) || wholly(s.underlined, s) && !wholly(t.underlined, t))
     };
     // set larger than the document's text. A size stands apart from text: a line that is neither bold, underlined nor
     // in capitals is larger than the running text the document has - on a page of tables the one sentence over a table
-    // is its largest text, and larger than nothing (»The following table explains each field in this display.«)
-    let larger = |s: &Sect| body > 0.0 && s.size >= LARGER * body && (weighty(s) || prose > 0.0 && s.size >= LARGER * prose);
+    // is its largest text, with no running text to compare it with (»The following table explains each field in this display.«) - unless it
+    // is MUCH_LARGER than the text of the tables (»Jahresbilanz zum 31. Dezember 2024«)
+    let larger = |s: &Sect| body > 0.0 && s.size >= LARGER * body && (weighty(s) || prose > 0.0 && s.size >= LARGER * prose 
+        || s.size >= MUCH_LARGER * body && titled(&s.text) && !s.text.trim_end().ends_with([':', '：', '.', '。', ',', ';']));
     // set apart from the document's text: larger, or by its weight where it is not set smaller than SMALLER of it
-    let apart_body = |s: &Sect| larger(s) || body > 0.0 && s.size >= SMALLER * body && weighty(s);
+    let apart_body = |s: &Sect| larger(s) || body > 0.0 && set(s) >= SMALLER * body && weighty(s);
     let line = line_height;
     // the sections in its look beside it on its first line
     let beside = |p: usize, i: usize| -> Vec<usize> {
@@ -855,7 +981,10 @@ pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>], outlin
         let mine = next(p, i);
         let others: crate::maps::HashSet<usize> = places.get(&k).into_iter().flatten()
             .filter(|&&(q, j)| q != p && (sect(q, j).box_.1 - s.box_.1).abs() <= SAME_HEIGHT && !(again && same(mine, next(q, j)))).map(|&(q, _)| q).collect();
-        others.len() >= 2
+        // a heading that many sections of a document have, such as "Treatment", stands at any height, and by chance at the same one
+        // on some of its pages. A text that ends with a colon is a label, such as "Adresse professionnelle :"
+        let on: crate::maps::HashSet<usize> = places.get(&k).into_iter().flatten().map(|&(q, _)| q).collect();
+        others.len() >= 2 && (s.text.trim_end().ends_with([':', '：']) || REPEATED * (others.len() + 1) >= on.len())
     };
     // it is an item of a list: the section nearest before it on its first line - left of it, right of it on a page read
     // from the right - is a bullet alone, a mark that only says an item begins (plain_bullet), which the page's reading
@@ -882,17 +1011,76 @@ pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>], outlin
         let over = |u: &Sect| u.box_.1 < s.box_.1 && [TEXT, LIST, TABLE, PRE].contains(&u.kind);
         !(0..pages[p].len()).any(|j| j != i && edges[p][j].is_none() && pages[p][j].as_ref().is_some_and(|u| over(u) && !(u.kind == TEXT && u.lines <= SHORT)))
     };
+    // a line among others: it stands as close to the line above it and the line below it as the lines of a text to each other,
+    // and it is not bold, underlined or larger than the text, such as the entry "PPRC" of an index, or code follows, such as after a command in
+    // bold type
+    let among = |p: usize, i: usize| -> bool {
+        let s = sect(p, i);
+        if s.across || s.lines != 1 {
+            return false;
+        }
+        let near = |gap: i64| gap >= -1 && gap as f64 <= CLOSE * line_height(s);
+        let next_to = |above: bool| pages[p].iter().enumerate().filter(|&(j, _)| j != i).filter_map(|(_, u)| u.as_ref())
+            .find(|u| u.kind != IMAGE && wide(u, s) && near(if above { s.box_.1 - u.box_.3 } else { u.box_.1 - s.box_.3 }));
+        let (Some(above), Some(below)) = (next_to(true), next_to(false)) else { return false };
+        below.kind == PRE || !boldly(s) && !wholly(s.underlined, s) && s.size < LARGER * body.max(prose) && !caps(above)
+    };
+    // the caption of a figure, such as "Figure 3.4: Medication for psychosomatic symptoms": a word and a number right below
+    // an image or a figure higher than a few lines, and at least half a line further from the section below it
+    let below_figure = |p: usize, i: usize| -> bool {
+        let s = sect(p, i);
+        let number = s.text.trim_start().trim_start_matches(char::is_alphabetic).trim_start_matches([' ', '.', '\u{a0}']).starts_with(|c: char| c.is_ascii_digit());
+        if s.size >= LARGER * body || !crate::levels::word_and_number(&s.text) || !number {
+            return false;
+        }
+        let above = crate::py::max_by_key((0..pages[p].len()).filter(|&j| j != i && pages[p][j].as_ref().is_some_and(|u| wide(u, s) && u.box_.1 < s.box_.1)), |&j| sect(p, j).box_.3);
+        let Some(u) = above.map(|j| sect(p, j)).filter(|u| [IMAGE, VISUAL].contains(&u.kind) && (u.box_.3 - u.box_.1) as f64 > SHORT as f64 * line(s)) else { return false };
+        let gap = (s.box_.1 - u.box_.3) as f64;
+        gap >= -1.0 && gap <= line(s) && under(p, i, false).is_some_and(|j| (sect(p, j).box_.1 - s.box_.3) as f64 >= gap + CLOSE * line(s))
+    };
+    // a paragraph begins beside it on its own line and goes on below it: it is that paragraph's first words, such as "FIG. 3:"
+    // before the text of the caption
+    let begins_text = |p: usize, i: usize| -> bool {
+        let s = sect(p, i);
+        !s.across && s.lines == 1 && pages[p].iter().enumerate().any(|(j, u)| j != i && u.as_ref().is_some_and(|u| {
+            u.kind == TEXT && u.lines > 1 && wide(u, s) && ((u.box_.1 - s.box_.1).abs() as f64) <= 0.5 * line(s)
+                && s.size < LARGER * u.size && !(boldly(s) && boldly(u))
+                && if s.mirror { u.box_.0 < s.box_.0 } else { u.box_.2 > s.box_.2 }
+        }))
+    };
+    // it is the last line of the paragraph above it: the paragraph does not end with a full stop or a colon, and
+    // the line is as close to it as the lines of a paragraph are to each other and ends with a full stop, a comma, a semicolon or a
+    // closing bracket without an opening one in the line, such as "(summary data)." and "“Consultant”)", or begins with a lowercase letter
+    let last_line = |p: usize, i: usize| -> bool {
+        let s = sect(p, i);
+        let x = s.text.trim();
+        let opened = x.matches(['(', '（']).count() < x.matches([')', '）']).count();
+        let ends = x.ends_with(['.', ',', ';']) || opened && x.ends_with([')', '）']) || x.starts_with(char::is_lowercase);
+        !s.across && s.lines == 1 && ends && !numbered_line(x) && !crate::levels::word_and_number(x) && pages[p].iter().enumerate().any(|(j, u)| j != i && u.as_ref().is_some_and(|u| {
+            let gap = (s.box_.1 - u.box_.3) as f64;
+            [TEXT, LIST].contains(&u.kind) && u.lines > 1 && u.alpha >= SOME && u.size < LARGER * body && s.size < LARGER * u.size && wide(u, s)
+                && u.box_.2 - u.box_.0 > s.box_.2 - s.box_.0 && gap >= -2.0 && gap <= CLOSE * line(s)
+                && !u.text.trim_end().trim_end_matches(['"', '”', '’', '»', ')', ']']).ends_with(['.', ':', ';', '!', '?', '。', '：', '；', '…'])
+        }))
+    };
     // it heads text, but for what the page's head and the document's styles say of it
     let heads = |p: usize, i: usize| -> bool {
         let Some(s) = pages[p][i].as_ref().filter(|s| short(s)) else { return false };
-        let Some(t) = under(p, i, false).map(|j| sect(p, j)) else { return false };
+        let Some(t) = under(p, i, false).filter(|&j| !bracketed(sect(p, j)) && !dated(s, sect(p, j)) || bracketed(sect(p, j)) && sect(p, j).alpha >= SOME).or_else(|| past_note(p, i)).map(|j| sect(p, j)) else { return false };
         // measured against that smaller size, its weight alone is not enough: it is set larger too
-        let set_apart = if by_tables { weighty(s) && s.size >= LARGER * body || s.size >= LARGER * paragraphs } else { weighty(s) || s.size >= LARGER * prose };
+        let set_apart = if by_tables { weighty(s) && s.size >= LARGER * body || s.size >= LARGER * paragraphs } else { weighty(s) || s.size >= LARGER * prose.max(body) };
+        // a sentence set a little larger than the text below it is text: "The following table explains each field on this display."
+        // A line with a colon at its end is one if it has CLAUSE words: "The following display appears:", but not "Related Courses:"
+        let end = s.text.trim_end();
+        let sentence = !weighty(s) && s.size < MUCH_LARGER * body && (end.ends_with(['.', '。']) || end.ends_with([':', '：']) && end.split_whitespace().count() >= CLAUSE);
         // text, or a paragraph of text that cannot be read
-        ([TEXT, LIST, PRE].contains(&t.kind) && t.alpha >= SOME || t.unread >= SOME) && !(t.size > 0.0 && body > 0.0 && t.size < body)
-            && apart(s, t) && set_apart && !aired(&s.text) && !repeats(p, i, false) && !item(p, i) && !linked(s)
+        // a few letters are enough below a number and a title in bold type: "None." below "Item 9. Changes in and ..."
+        let numbered = numbered_line(&s.text) || crate::levels::word_and_number(&s.text) && s.text.split_whitespace().count() > 2;
+        let some = if boldly(s) && numbered { FEW } else { SOME };
+        ([TEXT, LIST, PRE].contains(&t.kind) && t.alpha >= some || t.unread >= SOME) && !(t.size > 0.0 && body > 0.0 && t.size < body && !(over_smaller(s) && runs_on(t) && t.size >= SMALLER * body))
+            && apart(s, t) && set_apart && !sentence && !among(p, i) && !below_figure(p, i) && !begins_text(p, i) && !last_line(p, i) && !aired(&s.text) && !repeats(p, i, false) && !item(p, i) && !linked(s)
     };
-    let style = |s: &Sect| (half(s.size), s.looks, ink(s.colour), wholly(s.bold, s), caps(s));
+    let style = |s: &Sect| (half(s.size), s.looks, ink(s.colour), boldly(s), caps(s));
     // the styles the document sets a head over text in down a page, under the page's head
     let mut shown: crate::maps::HashSet<_> = Default::default();
     for (p, secs) in pages.iter().enumerate() {
@@ -927,8 +1115,13 @@ pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>], outlin
         let begins = if s.mirror { s.box_.2 as f64 >= t.box_.2 as f64 - line(s) } else { s.box_.0 as f64 <= t.box_.0 as f64 + line(s) };
         begins || ((s.box_.0 + s.box_.2 - t.box_.0 - t.box_.2).abs() as f64) <= 2.0 * line(s)
     };
+    // text beside it on its first line, and the section below reaches below both: it is the label of a row
+    let label = |p: usize, i: usize| pages[p].iter().flatten().any(|u| {
+        let s = sect(p, i);
+        u.kind == TEXT && !wide(u, s) && ((u.box_.1 - s.box_.1).abs() as f64) <= 0.5 * line(s) && under(p, i, false).is_some_and(|j| wide(u, sect(p, j)))
+    });
     let over_text = |p: usize, i: usize| -> bool {
-        if !heads_text(p, i) {
+        if !heads_text(p, i) || label(p, i) {
             return false;
         }
         let row = beside(p, i);
@@ -937,10 +1130,11 @@ pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>], outlin
         }
         // each of the row heads running text of its own, and stands over it as a whole
         let mine = under(p, i, false);
-        let whole = |h: usize, t: Option<usize>| t.is_some_and(|t| runs_on(sect(p, t)) && over_whole(sect(p, h), sect(p, t)));
+        // or a paragraph of at least two lines that ends with a full stop
+        let sentence = |t: &Sect| t.kind == TEXT && t.lines > 1 && t.text.trim_end().ends_with(['.', '。']) && t.text.split_whitespace().count() >= SENTENCE;
+        let whole = |h: usize, t: Option<usize>| t.is_some_and(|t| (runs_on(sect(p, t)) || sentence(sect(p, t))) && over_whole(sect(p, h), sect(p, t)));
         whole(i, mine) && row.iter().all(|&j| heads_text(p, j) && under(p, j, false) != mine && whole(j, under(p, j, false)))
     };
-    let own = |p: usize, i: usize| pages[p][i].as_ref().is_some_and(|s| short(s) && !s.running && !aired(&s.text)) && edges[p][i].is_none() && !item(p, i) && !small_head(p, i);
     let mut found: Vec<(usize, usize)> = vec![];
     let mut vouched: crate::maps::HashSet<_> = Default::default();
     for (p, secs) in pages.iter().enumerate() {
@@ -951,52 +1145,140 @@ pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>], outlin
             }
         }
     }
+    // the styles that at least COMMON headings above text have that are not a word and a number, such as "Table 1. Scheme funding"
+    let named: crate::maps::HashSet<_> = {
+        let mut counts: crate::maps::HashMap<_, usize> = Default::default();
+        for s in found.iter().map(|&(p, i)| sect(p, i)).filter(|s| !crate::levels::word_and_number(&s.text)) {
+            *counts.entry(style(s)).or_insert(0) += 1;
+        }
+        counts.into_iter().filter(|(_, n)| *n >= COMMON).map(|(its, _)| its).collect()
+    };
     // a style the document sets running text in vouches for nothing
     for s in pages.iter().flatten().flatten().filter(|s| s.size > 0.0 && runs_on(s)) {
         vouched.remove(&style(s));
     }
+    // it can be a heading. A letter in brackets and a title, »(c)<tab>Impairment«, can be one in the style of a heading above
+    // text in the document
+    let can = |p: usize, i: usize| pages[p][i].as_ref().is_some_and(|s| short(s) && (!aired(&s.text) || lettered_title(&s.text) && boldly(s) && vouched.contains(&style(s))))
+        && edges[p][i].is_none() && !item(p, i) && !small_head(p, i) && !below_figure(p, i) && !begins_text(p, i) && !last_line(p, i);
+    // and it does not stand apart at the top of the page, where a running head does
+    let own = |p: usize, i: usize| can(p, i) && !sect(p, i).running;
+    // nothing in the same style is beside it, or what is beside it is the title of another column of the page: the style is that of a
+    // heading above text in the document, and each of them stands above a section of its own that reaches below none of the
+    // others
+    let alone = |p: usize, i: usize| -> bool {
+        let row = beside(p, i);
+        if row.is_empty() {
+            return true;
+        }
+        // an amount, »27,8 G$«, and an author with the mark of a note, »Jane Doe∗«, are no titles
+        let t = sect(p, i).text.trim();
+        if !titled(t) || sect(p, i).alpha < 4 || !numbered_line(t) && !t.starts_with(|c: char| c.is_alphabetic() || "(（§»“\"".contains(c)) || t.ends_with(['∗', '†', '‡', '*']) {
+            return false;
+        }
+        let whole = |h: usize| under(p, h, false).filter(|&t| over_whole(sect(p, h), sect(p, t)));
+        let Some(mine) = whole(i) else { return false };
+        // or both are bold and much larger than the document's text, such as the titles of two pages shown side by side
+        let much_larger = body > 0.0 && sect(p, i).size >= MUCH_LARGER * body && boldly(sect(p, i));
+        (vouched.contains(&style(sect(p, i))) || much_larger) && row.iter().all(|&j| !wide(sect(p, j), sect(p, mine)) && whole(j).is_some_and(|t| t != mine && !wide(sect(p, i), sect(p, t))))
+    };
+    // the styles of the titles directly above a table or a figure that do not begin with a word and a number: at least COMMON of them
+    let unnumbered: crate::maps::HashSet<_> = {
+        let mut counts: crate::maps::HashMap<_, usize> = Default::default();
+        for (p, secs) in pages.iter().enumerate() {
+            for s in (0..secs.len()).filter(|&i| own(p, i) && under(p, i, false).is_some_and(|j| [TABLE, VISUAL].contains(&sect(p, j).kind))).map(|i| sect(p, i)) {
+                if vouched.contains(&style(s)) && !crate::levels::word_and_number(&s.text) {
+                    *counts.entry(style(s)).or_insert(0) += 1;
+                }
+            }
+        }
+        counts.into_iter().filter(|(_, n)| *n >= COMMON).map(|(its, _)| its).collect()
+    };
+    // a head over a table or a figure. `headed`: the table must have a header row
+    let over_table = |p: usize, i: usize, headed: bool| -> bool {
+        let s = sect(p, i);
+        if headed && !apart_body(s) || linked(s) {
+            return false;
+        }
+        // a line in brackets below it is a note to the title: »(Points d'indemnité par jour de retard)«
+        let note = |j: usize| { let u = sect(p, j); u.kind == TEXT && u.lines <= SHORT && u.alpha > 0 && u.text.trim_start().starts_with(['(', '（']) };
+        let Some(t) = under(p, i, false).and_then(|j| if note(j) { under(p, j, false) } else { Some(j) }).map(|j| sect(p, j)) else { return false };
+        // the title of a table or a figure, set smaller than the document's text: »Table 1. Scheme funding«. It is a heading if other
+        // tables or figures have titles in the same style without a word and a number: »SCOPE 1 AND 2 EMISSIONS«
+        if s.size < body && !(vouched.contains(&style(s)) && unnumbered.contains(&style(s))) && crate::levels::word_and_number(&s.text) && s.text.split_whitespace().count() > 2
+            && !s.text.split_whitespace().nth(1).is_some_and(|w| w.len() >= 4 && w.chars().all(|c| c.is_ascii_digit())) {
+            return false;
+        }
+        (t.kind == TABLE && (t.headed || !headed) && apart(s, t) && (over_whole(s, t) || !headed && (weighty(s) && s.size >= LARGER * t.size || numbered_line(&s.text))) || t.kind == VISUAL && (t.size <= 0.0 || apart(s, t)))
+            && alone(p, i) && !repeats(p, i, false)
+    };
     let mut marked: crate::maps::HashSet<(usize, usize)> = found.iter().copied().collect();
     for (p, secs) in pages.iter().enumerate() {
         for i in 0..secs.len() {
-            if marked.contains(&(p, i)) || !own(p, i) {
+            if marked.contains(&(p, i)) || !can(p, i) {
                 continue;
             }
             let s = sect(p, i);
-            // the page's title
+            // the page's title: also where a running head stands, if it is bold or in capitals: underlined
+            // alone it is a link there (»Table of Contents«)
             let title = || {
-                if !larger(s) {
+                if !larger(s) || s.running && !(boldly(s) || caps(s)) {
                     return false;
                 }
-                if secs.iter().enumerate().any(|(j, u)| j != i && edges[p][j].is_none() && u.as_ref().is_some_and(|u| [TEXT, LIST, TABLE].contains(&u.kind) && u.size >= s.size)) {
+                // a sentence set in the largest type of a page of tables: »The following is a reconciliation of additions to
+                // property, plant and equipment to total capital expenditures:«
+                if !weighty(s) && s.text.trim_end().ends_with([':', '：', '.', '。', ',', ';']) {
+                    return false;
+                }
+                if secs.iter().enumerate().any(|(j, u)| j != i && edges[p][j].is_none() && u.as_ref().is_some_and(|u| [TEXT, LIST, TABLE].contains(&u.kind) && u.alpha > 0 && u.size >= s.size
+                    // after a heading of the same size it can still be a title, but not beside it in the page's head: »2020 No. 124 | LOCAL GOVERNMENT, ENGLAND |
+                    // The Local Government (Structural Changes) ... Regulations 2020«
+                    && !(j < i && (u.box_.3 <= s.box_.1 + 1 || u.box_.1 >= s.box_.3 - 1 || !in_head(p, i)) && half(u.size) == half(s.size) && short(u) && (weighty(u) || marked.contains(&(p, j)))))) {
+                    return false;
+                }
+                if whole_sentence(&s.text) && !numbered_line(&s.text) {
                     return false;
                 }
                 let Some(t) = under(p, i, true).map(|j| sect(p, j)) else { return false };
+                // a line at the edge of the page with nothing but the page's number below it
+                if s.running && t.kind == TEXT && t.lines == 1 && t.alpha == 0 && t.box_.1 >= FOOT {
+                    return false;
+                }
                 // it heads something: running text, a table or a figure. A picture or a short line under it - a
                 // subtitle, a date - is enough where no running text is read before it on the page, on a cover or at
                 // the page's top: under the page's text it is a quotation over a photo, a name over a title
-                let heads = [VISUAL, TABLE].contains(&t.kind) || runs_on(t);
+                // The title of a table or a figure below it, "Table 11. Prompts for the files", belongs to that table
+                let caption = weighty(s) && t.kind == TEXT && t.lines <= SHORT && crate::levels::word_and_number(&t.text)
+                    && under(p, i, true).and_then(|j| under(p, j, true)).is_some_and(|j| [VISUAL, TABLE, IMAGE].contains(&sect(p, j).kind));
+                let heads = [VISUAL, TABLE].contains(&t.kind) || runs_on(t) || caption;
                 if !heads && (0..i).any(|j| edges[p][j].is_none() && secs[j].as_ref().is_some_and(|u| runs_on(u))) {
                     return false;
                 }
-                (t.kind != TABLE || over_whole(s, t)) && (t.kind == IMAGE || t.kind == VISUAL || t.size <= 0.0 || apart(s, t)) && !repeats(p, i, true)
+                // the title of a form can begin to the right of the table's left edge: it is much larger, with no text above it
+                let first = s.size >= MUCH_LARGER * t.size && !secs.iter().enumerate().any(|(j, u)| j != i && u.as_ref().is_some_and(|u| u.alpha > 0 && u.box_.1 < s.box_.1));
+                (t.kind != TABLE || over_whole(s, t) || first) && (t.kind == IMAGE || t.kind == VISUAL || t.size <= 0.0 || apart(s, t)) && !repeats(p, i, true)
             };
-            // a head over a table or a figure, in a style the document vouches for
-            let over_table = || {
-                if !apart_body(s) || !vouched.contains(&style(s)) || linked(s) {
-                    return false;
-                }
-                let Some(t) = under(p, i, false).map(|j| sect(p, j)) else { return false };
-                (t.kind == TABLE && t.headed && apart(s, t) && over_whole(s, t) || t.kind == VISUAL && (t.size <= 0.0 || apart(s, t)))
-                    && beside(p, i).is_empty() && !repeats(p, i, false)
-            };
-            if title() || over_table() {
+            if title() || own(p, i) && (vouched.contains(&style(sect(p, i))) && over_table(p, i, true) || heads_text(p, i) && alone(p, i)) {
                 found.push((p, i));
                 marked.insert((p, i));
             }
         }
     }
-    // a head over a heading it outranks - and, when those are told, what the file's own tags tell, with the heads over
-    // these in their turn
+    // the styles of running text. A style that headings have is not one because one of them is as long as a paragraph
+    let prose_styles: crate::maps::HashSet<_> = {
+        let mut texts: crate::maps::HashMap<_, usize> = Default::default();
+        for s in pages.iter().flatten().flatten().filter(|s| s.size > 0.0 && runs_on(s)) {
+            *texts.entry(style(s)).or_insert(0) += 1;
+        }
+        let mut heads: crate::maps::HashMap<_, usize> = Default::default();
+        for &(p, i) in &found {
+            *heads.entry(style(sect(p, i))).or_insert(0) += 1;
+        }
+        texts.into_iter().filter(|(its, n)| MOSTLY * n > heads.get(its).copied().unwrap_or(0)).map(|(its, _)| its).collect()
+    };
+    // headings that are found from the headings found before them: each step of the loop goes through the document, and the
+    // loop ends when none of them finds another. The steps run first with the visual features alone, and then with the headings
+    // tagged in the file too, if more than half of those have been found already
     for heard in [false, true] {
         if heard {
             // the sections the file tags as headings, and whether its tags have shown themselves: most of them stand
@@ -1021,10 +1303,182 @@ pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>], outlin
                         continue;
                     }
                     let s = sect(p, i);
-                    let Some(j) = under(p, i, false).filter(|&j| marked.contains(&(p, j))) else { continue };
+                    let Some(j) = past_note(p, i).filter(|&j| marked.contains(&(p, j))) else { continue };
                     let t = sect(p, j);
-                    let outranks = s.size >= LARGER * t.size || half(s.size) >= half(t.size) && wholly(s.bold, s) && !wholly(t.bold, t);
-                    if outranks && !(body > 0.0 && t.size < body) && beside(p, i).is_empty() && !repeats(p, i, false) {
+                    // A sentence in ordinary type is the page's introduction, not a heading: "This chapter describes the structure of the Group."
+                    let introduction = !weighty(s) && s.text.split_whitespace().count() >= SENTENCE && s.text.trim_end().ends_with(['.', '。']);
+                    let outranks = !introduction && (s.size >= LARGER * t.size || half(s.size) >= half(t.size) && boldly(s) && !wholly(t.bold, t));
+                    // Or it looks like that heading: at least as large, bold if that heading is bold, in the same colour (all greys count as one), and
+                    // bold, underlined or in capitals. The distance to that heading is at most twice the distance to the
+                    // text above it: otherwise it may be the last line of a paragraph, set in bold type. A line above it that is
+                    // larger, or a line's height away, and looks like a heading itself is not such a paragraph
+                    let alike = half(s.size) >= half(t.size) && weighty(s) && titled(&s.text) && boldly(s) == wholly(t.bold, t) && ink(s.colour) == ink(t.colour)
+                        && !(0..secs.len()).any(|k| k != i && !marked.contains(&(p, k)) && edges[p][k].is_none() && secs[k].as_ref().is_some_and(|u| {
+                            u.kind != IMAGE && wide(u, s) && !(short(u) && weighty(u) && (u.size >= LARGER * s.size || (s.box_.1 - u.box_.3) as f64 >= line(s))) && u.box_.1 < s.box_.1 && 2 * (s.box_.1 - u.box_.3).max(0) < t.box_.1 - s.box_.3
+                        }));
+                    // or the heading below it has no number, or begins a numbering of its own: »(1)« below »1.«
+                    let numbered = s.size >= SMALLER * t.size && weighty(s) && titled(&s.text) && numbered_line(&s.text)
+                        && t.text.split_whitespace().next().is_some_and(|w| begins_numbering(w) || !w.contains(|c: char| c.is_ascii_digit()))
+                        && t.text.split_whitespace().next() != s.text.split_whitespace().next();
+                    // or both look the same and are numbered in different ways: "VIII. Capital market" above "3. Amounts outstanding"
+                    let first_digit = |u: &Sect| u.text.split_whitespace().next().is_some_and(|w| w.contains(|c: char| c.is_ascii_digit()));
+                    let chapter = larger(s) && style(s) == style(t) && numbered_line(&s.text) && numbered_line(&t.text) && !first_digit(s) && first_digit(t);
+                    if (outranks || alike || numbered || chapter) && !(body > 0.0 && t.size < body && !((weighty(s) || larger(s)) && (if caps(s) { set(t) } else { t.size }) >= SMALLER * body)) && alone(p, i) && !repeats(p, i, false) {
+                        found.push((p, i));
+                        marked.insert((p, i));
+                    }
+                }
+            }
+            // a subtitle: larger than the document's text, bold, underlined or in capitals, directly below a heading that is
+            // larger, and above a table, a figure or running text (»Safer Routes to School« under »Minutes«). A line in brackets
+            // is a note to the title, such as »(in thousands)«
+            for (p, secs) in pages.iter().enumerate() {
+                for i in 1..secs.len() {
+                    if marked.contains(&(p, i)) || !own(p, i) {
+                        continue;
+                    }
+                    let s = sect(p, i);
+                    if !larger(s) || !weighty(s) || linked(s) || !titled(&s.text) || s.text.trim_start().starts_with(['(', '（']) {
+                        continue;
+                    }
+                    let title = (0..i).rev().find(|&j| secs[j].is_some()).filter(|&j| marked.contains(&(p, j))).map(|j| sect(p, j));
+                    let below = under(p, i, true).map(|j| sect(p, j));
+                    if title.is_some_and(|t| t.size >= LARGER * s.size && t.box_.3 <= s.box_.1 && wide(t, s)) && below.is_some_and(|t| [TABLE, VISUAL].contains(&t.kind) || runs_on(t))
+                        && alone(p, i) && !repeats(p, i, false) {
+                        found.push((p, i));
+                        marked.insert((p, i));
+                    }
+                }
+            }
+            // a line set apart from the text, or a line of its own without a number or a colon, above a figure or a table, with or
+            // without a header row. Its style is that
+            // of a heading above another one of the page (»Balance as at 31 March 2024« below »Balance as at 31 March 2025«) or of a
+            // heading above text in the document, or the line begins with a number (»1 SUBMITTED BY«). A style that running text
+            // is set in does not count. A line that ends with a comma is part of a column heading: »Years Ending December 31,«
+            for (p, secs) in pages.iter().enumerate() {
+                let styles: crate::maps::HashSet<_> = (0..secs.len())
+                    .filter(|&i| marked.contains(&(p, i)) && past_note(p, i).is_some_and(|j| [TABLE, VISUAL].contains(&sect(p, j).kind)))
+                    .map(|i| style(sect(p, i))).collect();
+                for i in 0..secs.len() {
+                    if marked.contains(&(p, i)) || !own(p, i) {
+                        continue;
+                    }
+                    let (s, its) = (sect(p, i), style(sect(p, i)));
+                    // right on the rows of a table without a header row, below a table as wide as that one with a header row: it is a
+                    // row of a table that was divided
+                    let near = |a: i64, b: i64| ((a - b).abs() as f64) <= line(s);
+                    let between = (0..i).rev().find(|&j| secs[j].is_some()).map(|j| sect(p, j)).zip(under(p, i, false).map(|j| sect(p, j)))
+                        .is_some_and(|(a, b)| a.kind == TABLE && b.kind == TABLE && a.headed && !b.headed && (b.box_.1 - s.box_.3) as f64 <= 0.5 * line(s) && near(a.box_.0, b.box_.0) && near(a.box_.2, b.box_.2));
+                    if label(p, i) || between {
+                        continue;
+                    }
+                    if (apart_body(s) || s.lines == 1 && !numbered_line(&s.text) && !s.text.trim_end().ends_with([':', '：'])) && titled(&s.text) && !s.text.trim_end().ends_with(',') && !prose_styles.contains(&its)
+                        && (styles.contains(&its) || vouched.contains(&its) || numbered_line(&s.text)) && over_table(p, i, false) {
+                        found.push((p, i));
+                        marked.insert((p, i));
+                    }
+                }
+            }
+            // in the style of a heading above text in the document, and below it is a passage of a few letters (»None.« below
+            // »Item 1B. Unresolved Staff Comments«) or is set smaller than the document's text, such as a list of references. If the
+            // line below is neither a sentence nor running text, the heading begins with a number, or it is bold and much larger than
+            // the document's text, such as the title above a picture with the names of its parts
+            for (p, secs) in pages.iter().enumerate() {
+                for i in 0..secs.len() {
+                    if marked.contains(&(p, i)) || !own(p, i) {
+                        continue;
+                    }
+                    let (s, its) = (sect(p, i), style(sect(p, i)));
+                    if !apart_body(s) || !titled(&s.text) || s.text.trim_end().ends_with(',') || prose_styles.contains(&its) || !vouched.contains(&its) || linked(s) {
+                        continue;
+                    }
+                    let much_larger = s.size >= MUCH_LARGER * body && boldly(s);
+                    // right above an image as wide as the heading or wider: "SALES BY REGION" above its charts
+                    let above_image = weighty(s) && named.contains(&its) && !s.text.trim_end().ends_with(['.', '。', ':', '：']) && !crate::levels::word_and_number(&s.text) && under(p, i, true).map(|j| sect(p, j)).is_some_and(|t| {
+                        t.kind == IMAGE && t.box_.2 - t.box_.0 >= s.box_.2 - s.box_.0 && over_whole(s, t) && (t.box_.1 - s.box_.3) as f64 <= 2.0 * line(s)
+                    });
+                    if above_image && !label(p, i) && alone(p, i) && !repeats(p, i, false) {
+                        found.push((p, i));
+                        marked.insert((p, i));
+                        continue;
+                    }
+                    let Some(t) = under(p, i, much_larger).map(|j| sect(p, j)).filter(|t| [TEXT, LIST, PRE].contains(&t.kind) || much_larger) else { continue };
+                    let sentence = t.text.trim_end().ends_with(['.', '。'])
+                        || t.text.trim_end().ends_with([':', '：']) && t.text.split_whitespace().count() >= SENTENCE;
+                    // a line between the heading and its table or chart: "U.S. customary units to International System of Units"
+                    let above_table = t.kind == TEXT && t.lines == 1 && under(p, i, false).and_then(|j| under(p, j, false)).is_some_and(|j| [TABLE, VISUAL].contains(&sect(p, j).kind));
+                    // the name of a field in a form: "Full name:" below "Information about parent 1"
+                    let field = larger(s) && boldly(s) && t.text.trim_end().ends_with([':', '：']);
+                    if (much_larger && (t.size <= 0.0 || apart(s, t)) || t.alpha >= FEW && !weighty(t) && apart(s, t) && (runs_on(t) || sentence || above_table || field || numbered_line(&s.text))) && !label(p, i) && alone(p, i) && !repeats(p, i, false) {
+                        found.push((p, i));
+                        marked.insert((p, i));
+                    }
+                }
+            }
+            // its number is the one before or after that of a heading in its style: "6.1 Absolute Maximum Ratings" before "6.2 ESD
+            // Ratings". A larger one can stand above another heading of about its size: "36. Financial instruments" above "1. Policy"
+            let number = |p: usize, i: usize| crate::levels::number_of(&sect(p, i).text, None, None);
+            let numbered: crate::maps::HashSet<_> = found.iter().filter_map(|&(p, i)| number(p, i).map(|n| (style(sect(p, i)), n))).collect();
+            for (p, secs) in pages.iter().enumerate() {
+                for i in 0..secs.len() {
+                    if marked.contains(&(p, i)) || !own(p, i) {
+                        continue;
+                    }
+                    let (s, its) = (sect(p, i), style(sect(p, i)));
+                    let next_to = || number(p, i).is_some_and(|(form, values)| [1, -1].iter().any(|d| {
+                        let mut other = values.clone();
+                        let last = other.len() - 1;
+                        let Some(v) = other[last].checked_add_signed(*d) else { return false };
+                        other[last] = v;
+                        numbered.contains(&(its, (form, other)))
+                    }));
+                    if (weighty(s) || larger(s)) && titled(&s.text) && !s.text.trim_end().ends_with(',') && !prose_styles.contains(&its) && !linked(s)
+                        && under(p, i, false).is_some_and(|j| larger(s) && marked.contains(&(p, j)) || apart(s, sect(p, j))) && next_to() && !label(p, i) && alone(p, i) && !repeats(p, i, false) {
+                        found.push((p, i));
+                        marked.insert((p, i));
+                    }
+                }
+            }
+            // a heading at the bottom of a page or a column, whose text should be on the next one: it has the style of a heading above
+            // text in the document, and nothing but a running footer, if anything, below it. It begins with a number, or it stands below
+            // running text, at that text's left edge, no further from it than another heading in its style from the text above
+            // that heading: a footer stands further away
+            let above = |p: usize, i: usize| (0..pages[p].len()).filter(|&j| j != i && edges[p][j].is_none() && pages[p][j].as_ref().is_some_and(|u| {
+                wide(u, sect(p, i)) && u.box_.1 < sect(p, i).box_.1
+            })).max_by_key(|&j| sect(p, j).box_.3);
+            // the page's last line, away from the text above it at the bottom of the page
+            let foot = |p: usize, j: usize| {
+                let u = sect(p, j);
+                u.running || edges[p][j].is_some() || u.kind == TEXT && u.lines == 1 && u.box_.1 >= FOOT && under(p, j, true).is_none()
+                    && above(p, j).is_none_or(|k| (u.box_.1 - sect(p, k).box_.3) as f64 >= line(u))
+            };
+            // the styles that are underlined, and the ones that are not: a footer can be underlined where no heading is
+            let lines_under: crate::maps::HashSet<_> = found.iter().map(|&(p, i)| (style(sect(p, i)), wholly(sect(p, i).underlined, sect(p, i)))).collect();
+            let mut distances: crate::maps::HashMap<_, i64> = Default::default();
+            // how many headings of a style begin with a number, and how many do not
+            let mut numbers: crate::maps::HashMap<_, (usize, usize)> = Default::default();
+            for &(p, i) in &found {
+                let n = numbers.entry(style(sect(p, i))).or_insert((0, 0));
+                if numbered_line(&sect(p, i).text) { n.0 += 1 } else { n.1 += 1 }
+                if let Some(u) = above(p, i).map(|j| sect(p, j)).filter(|u| runs_on(u)) {
+                    let d = distances.entry(style(sect(p, i))).or_insert(0);
+                    *d = (*d).max(sect(p, i).box_.1 - u.box_.3);
+                }
+            }
+            for (p, secs) in pages.iter().enumerate() {
+                for i in 0..secs.len() {
+                    if marked.contains(&(p, i)) || !own(p, i) || under(p, i, true).is_some_and(|j| !foot(p, j)) {
+                        continue;
+                    }
+                    let (s, its) = (sect(p, i), style(sect(p, i)));
+                    let digits = s.text.chars().filter(char::is_ascii_digit).count();
+                    let follows = || digits < s.alpha && !s.text.trim_start().starts_with(['(', '（']) && !label(p, i) && above(p, i).map(|j| sect(p, j)).is_some_and(|u| {
+                        [TEXT, LIST, PRE].contains(&u.kind) && (!weighty(u) || numbered_line(&u.text)) && over_whole(s, u) && numbers.get(&its).is_none_or(|n| n.0 <= n.1)
+                            && (s.box_.1 - u.box_.3) as f64 <= distances.get(&its).map_or(2.0 * line(s), |&d| d as f64 + 0.5 * line(s))
+                    });
+                    if weighty(s) && titled(&s.text) && !s.text.trim_end().ends_with(',') && !prose_styles.contains(&its) && vouched.contains(&its)
+                        && (numbered_line(&s.text) || lines_under.contains(&(its, wholly(s.underlined, s))) && follows())
+                        && !linked(s) && alone(p, i) && !repeats(p, i, false) {
                         found.push((p, i));
                         marked.insert((p, i));
                     }
@@ -1036,7 +1490,7 @@ pub fn headings(pages: &[Vec<Option<Sect>>], edges: &[Vec<Option<Edge>>], outlin
         }
     }
     found.sort();
-    let found: Vec<(usize, usize, (i64, bool))> = found.into_iter().map(|(p, i)| (p, i, (-half(sect(p, i).size), !wholly(sect(p, i).bold, sect(p, i))))).collect();
+    let found: Vec<(usize, usize, (i64, bool))> = found.into_iter().map(|(p, i)| (p, i, (-half(sect(p, i).size), !boldly(sect(p, i))))).collect();
     // a running head heads none of the page's text where a heading in a style ranked over its own stands under it
     let outranked: Vec<bool> = found.iter().map(|&(p, i, k)| {
         let s = pages[p][i].as_ref().unwrap();
@@ -1300,11 +1754,59 @@ fn unnumbered(t: &str) -> String {
     parts.join(" ").split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
+/// Whether the text is the number of a section in an appendix: a capital letter, alone or followed by numbers of at most two
+/// digits, with a full stop between them: "B", "A.", "B.1", "C.2.3.".
+fn lettered_number(t: &str) -> bool {
+    let mut parts = t.trim().trim_end_matches('.').split('.');
+    parts.next().is_some_and(|l| l.len() == 1 && l.chars().all(|c| c.is_ascii_uppercase()))
+        && parts.all(|n| matches!(n.len(), 1 | 2) && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Whether nine in ten of a section's letters and digits are bold, or all of them but the number that it begins with.
+pub fn boldly(s: &Sect) -> bool {
+    s.said > 0 && 10 * s.bold >= 9 * s.said || numbered_line(&s.text)
+        && s.bold > 0 && s.bold + s.text.split_whitespace().next().map_or(0, |w| w.chars().filter(|c| c.is_alphanumeric()).count()) >= s.said
+}
+
+/// Whether a line begins with a number and a title: "1 SUBMITTED BY", "6.2 ESD Ratings", "B. Other equity",
+/// "II.13. Force majeure". Not
+/// a line with a year, such as "31 December 2005", and not initials, such as "J. A. Doe".
+fn numbered_line(t: &str) -> bool {
+    let words: Vec<&str> = t.split_whitespace().collect();
+    let year = |w: &str| w.len() == 4 && w.chars().all(|c| c.is_ascii_digit());
+    let Some((first, rest)) = words.split_first() else { return false };
+    let parts: Vec<&str> = first.trim_end_matches('.').split('.').collect();
+    let roman = |x: &str| !x.is_empty() && x.chars().all(|c| "IVX".contains(c));
+    let digits = |x: &str| x.chars().all(|c| c.is_ascii_digit());
+    let number = parts.iter().all(|x| (1..=2).contains(&x.len()) && digits(x))
+        || parts.len() == 1 && first.ends_with('.') && parts[0].len() == 3 && digits(parts[0])
+        || (lettered_number(first) || parts.iter().all(|x| roman(x) || (1..=2).contains(&x.len()) && x.chars().all(|c| c.is_ascii_digit()))) && first.contains('.');
+    let initial = |w: &str| w.ends_with('.') && w.trim_end_matches('.').chars().count() == 1;
+    number && rest.first().is_some_and(|w| w.chars().next().is_some_and(|c| c.is_alphabetic() && !c.is_lowercase()) && !initial(w)) && !rest.iter().any(|w| year(w.trim_matches(|c: char| !c.is_alphanumeric())))
+}
+
+/// Whether a number is the first one in a sequence: "1.", "(1)", "A.", "a)", "I.", "1.1.".
+pub fn begins_numbering(number: &str) -> bool {
+    number.contains(['.', ')']) && matches!(number.split(|c: char| !c.is_alphanumeric()).rfind(|x| !x.is_empty()), Some("1" | "A" | "a" | "I" | "i"))
+}
+
+/// Whether the text is a letter or a lowercase Roman numeral in brackets, a tab and a title: "(c)<tab>Impairment", "a)<tab>Leases".
+fn lettered_title(t: &str) -> bool {
+    let first = t.split('\n').next().unwrap_or("");
+    let parts: Vec<&str> = first.split('\t').map(str::trim).filter(|x| !x.is_empty()).collect();
+    let [mark, title] = parts[..] else { return false };
+    let Some(letters) = mark.strip_suffix(')').map(|m| m.trim_start_matches('(')) else { return false };
+    (letters.len() == 1 && letters.chars().all(|c| c.is_ascii_alphabetic()) || !letters.is_empty() && letters.chars().all(|c| "ivx".contains(c)))
+        && title.starts_with(char::is_uppercase) && !title.ends_with(['.', ';', ','])
+}
+
 /// Whether the first line of the text has a tab in it that does not separate a number from a title. A line with such a
 /// tab is not a heading. These are a number and a title:
 ///
 /// - "3.2<tab>Traces", "(2)<tab>Exhibits", "§7.<tab>Regnskab": a number in digits or the Roman numerals I, V and X, with
 ///   or without brackets or a section sign. "(a)" is not such a number.
+/// - "B.1<tab>Training Data", "A<tab>Method": a capital letter, with or without numbers after it
+///   (lettered_number).
 /// - "Item 1B.<tab>Unresolved Staff Comments", "Appendix A<tab>Definitions": a word followed by a number or a letter,
 ///   and a title (tables::numbered_heading).
 fn aired(t: &str) -> bool {
@@ -1313,6 +1815,7 @@ fn aired(t: &str) -> bool {
     let numbering = |x: &str| {
         let x = x.trim().trim_start_matches('(').trim_start_matches('§').trim_start();
         !x.is_empty() && x.chars().all(|c| c.is_ascii_digit() || "IVXivx.)".contains(c)) && x.chars().any(|c| c.is_ascii_digit() || "IVXivx".contains(c))
+            || lettered_number(x)
     };
     let words = |x: &str| x.split_whitespace().map(String::from).collect::<Vec<_>>();
     parts.len() > 1 && !(parts.len() == 2 && (numbering(parts[0]) || crate::tables::numbered_heading(&words(parts[0]), &words(parts[1]))))

@@ -3488,21 +3488,34 @@ const HANG: f64 = 3.0;
 /// Two lines further apart than the closest rows of their table times this are not lines of one label.
 const ROW_GAP: f64 = 1.2;
 
-/// Numbered headings that stand one under the other, each a level under the one over it, are headings and no table: »6
-/// | Results« over »6.1 | Machine Translation«, »1. | INDLEDNING« over »1.1 | Baggrund«, a chapter's heading over the
-/// heading of its first section. Each row is a line of its own, as a numbered heading that stands alone is. A table
-/// whose numbers go on at one level, »1 | 2 | 3«, is a table of numbered rows, and stays one. And a numbered heading in
-/// bold under the items of a list, each begun by its marker alone (write::list_marker), ends the list: »2.2 | Fravalg
-/// af modeller« under the two bullets before it was the list's last row, and the list a table.
+/// The parts of a section's number, from the left: "6.1" is 6 and 1, "1." is 1, "B.1" is B and 1, "II.13." is II and 13. "8.00"
+/// is a time of day and has none, and 2013 is a year.
+pub fn section_number(t: &str) -> Option<Vec<String>> {
+    let ns: Vec<String> = t.trim().trim_end_matches('.').split('.').map(String::from).collect();
+    let digits = |n: &String| (1..=3).contains(&n.len()) && n != "00" && n.chars().all(unicode::isdigit);
+    let letter = |n: &String| n.len() == 1 && n.chars().all(|c| c.is_ascii_uppercase());
+    let roman = |n: &String| !n.is_empty() && n.chars().all(|c| "IVX".contains(c));
+    ((digits(&ns[0]) || letter(&ns[0]) || roman(&ns[0])) && ns[1..].iter().all(|n| digits(n) || roman(n))).then_some(ns)
+}
+
+/// Numbered headings that were read as rows of a table become separate parts, as a numbered heading outside a table is:
+///
+/// - A table of nothing but headings, each one level below the one above it: "6 | Results" above "6.1 | Machine Translation".
+///   A heading has at most heads::SHORT lines. The first part of the number can be a capital letter: "B | Method" above
+///   "B.1 | Training data". A table with numbers of one level, "1 | 2 | 3", is a table of numbered rows and stays one.
+/// - A numbered heading in bold below the items of a list, each with a marker of its own (write::list_marker), ends the list:
+///   "2.2 | Excluded models" below two bullets.
+/// - A numbered heading in bold among numbered paragraphs divides their table: "II.13. | FORCE MAJEURE" above "II.13.1 | If a
+///   party is affected ...".
+/// - Numbered headings in bold in the last rows of a table without other bold text are removed from it.
+/// - A list in which each item begins with a line in bold, with text that is not bold below it in at least one item, is a
+///   sequence of headings with their text: "30. | Office of President" with "There shall be a President ..." below it.
+/// - A list of items in bold in which each item begins a new numbering below the item before it is a sequence of headings:
+///   "IV. | FITTING RESULTS" and "A. | Model I".
 pub fn numbered_heads(parts: Vec<Part>) -> Vec<Part> {
-    // a cell's section number, its parts from the left: »6.1« is 6 and 1, »1.« is 1
+    // a cell's section number (section_number)
     let words = |c: &Blk| -> String { c.r().boxes.iter().flat_map(|x| x.r().words.iter().map(|w| w.r().text.clone()).collect::<Vec<_>>()).collect::<Vec<_>>().join(" ") };
-    let number = |c: &Blk| -> Option<Vec<String>> {
-        let t = words(c);
-        let t = t.trim().trim_end_matches('.');
-        let ns: Vec<String> = t.split('.').map(String::from).collect();
-        (!t.is_empty() && ns.iter().all(|n| !n.is_empty() && n.chars().all(unicode::isdigit))).then_some(ns)
-    };
+    let number = |c: &Blk| section_number(&words(c));
     let heads = |t: &Table| -> bool {
         if t.slots.is_some() || t.rows.len() < 2 {
             return false;
@@ -3512,7 +3525,7 @@ pub fn numbered_heads(parts: Vec<Part>) -> Vec<Part> {
             let cells = py::sorted_by_key(r.r().cells.clone(), |c| c.x());
             let [n, text] = &cells[..] else { return false };
             let Some(ns) = number(n) else { return false };
-            if text.r().boxes.len() != 1 || words(text).trim().is_empty() {
+            if !(1..=crate::heads::SHORT).contains(&text.r().boxes.len()) || words(text).trim().is_empty() {
                 return false;
             }
             if above.as_ref().is_some_and(|a| ns.len() != a.len() + 1 || ns[..a.len()] != a[..]) {
@@ -3526,12 +3539,15 @@ pub fn numbered_heads(parts: Vec<Part>) -> Vec<Part> {
     let text_words = |r: &Rw| -> Vec<crate::layout::Wd> {
         py::sorted_by_key(r.r().cells.clone(), |c| c.x()).iter().skip(1).flat_map(|c| c.r().boxes.iter().flat_map(|x| x.r().words.clone()).collect::<Vec<_>>()).collect()
     };
-    let bold = |ws: &[crate::layout::Wd]| !ws.is_empty() && ws.iter().all(|w| crate::boundaries::is_bold(&w.r()));
+    let bold = |ws: &[crate::layout::Wd]| crate::write::in_bold(ws);
+    // a title has letters: "12.7" beside "2013" is a value
+    let lettered = |c: &Blk| words(c).chars().any(char::is_alphabetic);
     // the row is a numbered heading: a section number, and one line of text in bold
     let head_row = |r: &Rw| -> bool {
         let cells = py::sorted_by_key(r.r().cells.clone(), |c| c.x());
         let [n, text] = &cells[..] else { return false };
-        number(n).is_some() && text.r().boxes.len() == 1 && bold(&text_words(r))
+        // a letter alone can be the next item of the list
+        number(n).is_some_and(|ns| ns.len() > 1 || ns[0].chars().all(unicode::isdigit)) && text.r().boxes.len() == 1 && bold(&text_words(r)) && lettered(text)
     };
     // the row is an item of a list: its first cell is a marker alone
     let item = |r: &Rw| -> bool {
@@ -3539,36 +3555,173 @@ pub fn numbered_heads(parts: Vec<Part>) -> Vec<Part> {
         let ws: Vec<crate::layout::Wd> = cells.first().map(|c| c.r().boxes.iter().flat_map(|x| x.r().words.clone()).collect()).unwrap_or_default();
         cells.len() == 2 && ws.len() == 1 && crate::write::list_marker(&ws[0])
     };
-    let mut out = vec![];
-    for d in parts {
-        match &d {
-            Part::Table(t) if heads(&t.r()) => out.extend(t.r().rows.iter().cloned().map(Part::Row)),
-            Part::Table(t) if t.r().slots.is_none() && t.r().rows.len() > 2 && {
-                let rows = &t.r().rows;
-                // set apart from the items by its bold: the last of a list of references set in bold is an item. And a
-                // number that goes on from the last item's, »6.« after »5.«, is the list's next item, set in bold as
-                // the agenda's point at hand
-                let first = |r: &Rw| py::sorted_by_key(r.r().cells.clone(), |c| c.x()).into_iter().next();
-                let next = || -> bool {
-                    let (Some(a), Some(b)) = (first(&rows[rows.len() - 2]).and_then(|c| number(&c)), first(rows.last().unwrap()).and_then(|c| number(&c))) else { return false };
-                    a.len() == b.len() && a[..a.len() - 1] == b[..b.len() - 1]
-                        && a.last().unwrap().parse::<u64>().ok().zip(b.last().unwrap().parse::<u64>().ok()).is_some_and(|(x, y)| y == x + 1)
-                };
-                head_row(rows.last().unwrap()) && rows[..rows.len() - 1].iter().all(|r| item(r) && !bold(&text_words(r))) && !next()
-            } => {
-                let rows = t.r().rows.clone();
-                let (items, last) = rows.split_at(rows.len() - 1);
-                let list = Table::of(items[0].clone(), t.r().passes);
-                for r in &items[1..] {
-                    list.w().add(r.clone());
-                }
-                out.push(Part::Table(list));
-                out.push(Part::Row(last[0].clone()));
-            }
-            _ => out.push(d),
+    let cells = |r: &Rw| -> Vec<Blk> { py::sorted_by_key(r.r().cells.iter().filter(|c| c.has_boxes()).cloned().collect::<Vec<_>>(), |c| c.x()) };
+    // the number a row begins with: its first cell of two, or the first word of a row that is one line in bold and has a number
+    // of two parts or more, "II.7. CONFLICT OF INTEREST"
+    let line_number = |r: &Rw| -> Option<Vec<String>> {
+        let row = cells(r);
+        let [c] = &row[..] else { return None };
+        let ws: Vec<crate::layout::Wd> = c.r().boxes.iter().flat_map(|x| x.r().words.clone()).collect();
+        (c.r().boxes.len() == 1 && ws.len() > 1 && bold(&ws)).then(|| section_number(&ws[0].r().text)).flatten().filter(|ns| ns.len() > 1)
+    };
+    let row_number = |r: &Rw| -> Option<Vec<String>> { if cells(r).len() == 1 { line_number(r) } else { cells(r).first().and_then(&number) } };
+    let heading_row = |r: &Rw| head_row(r) || line_number(r).is_some();
+    // a number that follows the one of the row above it, »2.« after »1.«, is the next paragraph's. A number of several parts is not:
+    // "II.26.2 Médiation" is a heading below the paragraph II.26.1
+    let next = |rows: &[Rw], k: usize| k > 0 && row_number(&rows[k - 1]).zip(row_number(&rows[k])).is_some_and(|(a, b)| {
+        a.len() == 1 && b.len() == 1 && a.last().unwrap().parse::<u64>().ok().zip(b.last().unwrap().parse::<u64>().ok()).is_some_and(|(x, y)| y == x + 1)
+    });
+    let last_words = |r: &Rw| -> Vec<crate::layout::Wd> { cells(r).last().map(|c| c.r().boxes.iter().flat_map(|x| x.r().words.clone()).collect()).unwrap_or_default() };
+    // the rows are numbered paragraphs with numbered headings in bold among them: which rows are the headings. Half of the
+    // paragraphs or more have several lines or end as a sentence does
+    let among = |t: &Table| -> Option<Vec<bool>> {
+        if t.slots.is_some() || t.rows.len() < 2 || t.rows.iter().any(|r| cells(r).len() > 2) {
+            return None;
         }
-    }
-    out
+        // "1." is the first of the paragraphs if "2." below it is one of them
+        let first_of = |k: usize| (k + 1..t.rows.len()).find(|&j| row_number(&t.rows[j]).is_some())
+            .is_some_and(|j| !heading_row(&t.rows[j]) && next(&[t.rows[k].clone(), t.rows[j].clone()], 1));
+        let headings: Vec<bool> = (0..t.rows.len()).map(|k| heading_row(&t.rows[k]) && !next(&t.rows, k) && !first_of(k)).collect();
+        let paragraphs: Vec<&Rw> = t.rows.iter().zip(&headings).filter(|(_, h)| !**h).map(|(r, _)| r).collect();
+        let prose = |r: &Rw| cells(r).last().is_some_and(|c| c.r().boxes.len() > 1 || words(c).trim_end().ends_with(['.', ';', ':']));
+        let half = |n: usize| 2 * n >= paragraphs.len();
+        (paragraphs.len() < t.rows.len() && !paragraphs.is_empty() && half(paragraphs.iter().filter(|r| prose(r)).count())
+            && half(paragraphs.iter().filter(|r| row_number(r).is_some() || item(r)).count())
+            && !paragraphs.iter().any(|r| bold(&last_words(r)))).then_some(headings)
+    };
+    // numbered headings in bold in the last rows of a table whose other rows end in text that is not bold: the first of them.
+    // Their numbers have a full stop, or the rows above are the items of a list. A list of references can have its last
+    // item in bold, and an agenda its current item: a number that follows the one of the row above is the next item
+    let ending = |t: &Table| -> Option<usize> {
+        let stop = |r: &Rw| cells(r).first().is_some_and(|c| words(c).contains('.'));
+        let marker = |r: &Rw| cells(r).first().map(|c| words(c).chars().filter(|c| c.is_alphanumeric()).collect::<String>()).unwrap_or_default();
+        let letter = |r: &Rw| marker(r).chars().count() == 1 && marker(r).chars().all(char::is_alphabetic);
+        // a letter alone is a heading's number if no item above it has a letter: "A | Proofs" below the references "[16]" and "[17]"
+        let lettered_row = |r: &Rw| {
+            let row = cells(r);
+            let [n, text] = &row[..] else { return false };
+            number(n).is_some() && letter(r) && text.r().boxes.len() == 1 && bold(&text_words(r)) && lettered(text)
+        };
+        let first = (0..t.rows.len()).rev().take_while(|&k| head_row(&t.rows[k]) || lettered_row(&t.rows[k])).last()?;
+        let next_letter = t.rows[first..].iter().any(|r| letter(r)) && t.rows[..first].iter().any(|r| letter(r));
+        (t.slots.is_none() && first > 0 && !next_letter && !next(&t.rows, first) && (t.rows[first..].iter().all(stop) || t.rows[..first].iter().all(item)) && !t.rows[..first].iter().any(|r| bold(&last_words(r)))).then_some(first)
+    };
+    // rows as a table, and a single row as a cell or a line of cells
+    let rows_part = |rows: &[Rw], passes: bool| -> Part {
+        if let [r] = rows {
+            return match &cells(r)[..] {
+                [c] => Part::Block(c.clone()),
+                _ => Part::Row(r.clone()),
+            };
+        }
+        let part = Table::of(rows[0].clone(), passes);
+        for r in &rows[1..] {
+            part.w().add(r.clone());
+        }
+        Part::Table(part)
+    };
+    // the parts of a list whose items are headings with their text: the rows above the first heading, and then for each item its
+    // number and title - the lines in bold that it begins with - and the lines below them. A row that is one cell in bold is a
+    // heading without a number, "CHAPTER I", above the first item or among them
+    let titled_items = |t: &Table| -> Option<Vec<Part>> {
+        if t.slots.is_some() {
+            return None;
+        }
+        let bold_line = |b: &crate::layout::Bx| bold(&b.r().words);
+        let counted = |n: &Blk| words(n).chars().any(char::is_alphanumeric);
+        // the row's number and its title, and the lines below the title in the same cell
+        let title = |r: &Rw| -> Option<(Rw, Vec<crate::layout::Bx>)> {
+            let row = cells(r);
+            let [n, text] = &row[..] else { return None };
+            let lines = text.r().boxes.clone();
+            let k = lines.iter().take_while(|b| bold_line(b)).count();
+            // a letter without a full stop, "A" in a circle beside a question and its answers, is the label of a row
+            let label = words(n).trim().chars().count() == 1 && lettered(n);
+            ((number(n).is_some() || item(r)) && !label && counted(n) && lettered(text) && (1..=crate::heads::SHORT).contains(&k) && !lines[k..].iter().any(bold_line))
+                .then(|| (crate::parts::Row::new(vec![n.clone(), crate::parts::block_of(lines[..k].to_vec())]), lines[k..].to_vec()))
+        };
+        let alone = |r: &Rw| cells(r).len() == 1;
+        let bold_row = |r: &Rw| alone(r) && bold(&last_words(r)) || cells(r).len() == 2 && item(r) && !counted(&cells(r)[0]) && bold(&last_words(r));
+        let first = t.rows.iter().position(|r| title(r).is_some())?;
+        // the headings directly above the first item
+        let from = (0..first).rev().take_while(|&k| bold_row(&t.rows[k])).last().unwrap_or(first);
+        if next(&t.rows, first) || t.rows[..from].iter().any(|r| cells(r).len() > 2 || bold(&last_words(r))) {
+            return None;
+        }
+        let mut out: Vec<Part> = vec![];
+        if from > 0 {
+            out.push(rows_part(&t.rows[..from], t.passes));
+        }
+        out.extend(t.rows[from..first].iter().map(|r| rows_part(std::slice::from_ref(r), t.passes)));
+        let mut markers: Vec<Blk> = vec![];
+        let mut below: Vec<crate::layout::Bx> = vec![];
+        let mut texts = false;
+        for r in &t.rows[first..] {
+            let head = title(r);
+            if head.is_some() || bold_row(r) {
+                if !below.is_empty() {
+                    out.push(Part::Block(crate::parts::block_of(std::mem::take(&mut below))));
+                }
+                match head {
+                    Some((row, text)) => {
+                        markers.push(row.r().cells[0].clone());
+                        out.push(Part::Row(row));
+                        below = text;
+                    }
+                    None => out.push(rows_part(std::slice::from_ref(r), t.passes)),
+                }
+            } else if alone(r) && !cells(r)[0].r().boxes.iter().any(bold_line) {
+                below.extend(cells(r)[0].r().boxes.iter().cloned());
+            } else {
+                return None;
+            }
+            texts |= !below.is_empty();
+        }
+        if !below.is_empty() {
+            out.push(Part::Block(crate::parts::block_of(below)));
+        }
+        let told = match &markers[..] {
+            [n] => number(n).is_some() && words(n).contains('.') && (texts || first > 0),
+            _ => texts || markers[1..].iter().all(|n| crate::heads::begins_numbering(words(n).trim())),
+        };
+        told.then_some(out)
+    };
+    // the parts of a table of numbered paragraphs, or of one that ends in numbered headings
+    let divided = |t: &Table| -> Option<Vec<Part>> {
+        let rows = &t.rows;
+        // an item in bold with the text below it in the same cell is a title and a paragraph too
+        let one = |r: &Rw| -> Vec<Part> {
+            let alone = Table::of(r.clone(), t.passes);
+            let parts = titled_items(&alone.r());
+            parts.unwrap_or_else(|| vec![rows_part(std::slice::from_ref(r), t.passes)])
+        };
+        if let Some(headings) = among(t) {
+            let mut out = vec![];
+            let mut i = 0;
+            while i < rows.len() {
+                let end = if headings[i] { i + 1 } else { (i..rows.len()).find(|&k| headings[k]).unwrap_or(rows.len()) };
+                if end == i + 1 {
+                    out.extend(one(&rows[i]));
+                } else {
+                    out.push(rows_part(&rows[i..end], t.passes));
+                }
+                i = end;
+            }
+            return Some(out);
+        }
+        let first = ending(t)?;
+        let mut out = vec![rows_part(&rows[..first], t.passes)];
+        out.extend(rows[first..].iter().map(|r| rows_part(std::slice::from_ref(r), t.passes)));
+        Some(out)
+    };
+    parts.into_iter().flat_map(|d| {
+        let Part::Table(t) = &d else { return vec![d] };
+        let t = t.r();
+        if heads(&t) {
+            return t.rows.iter().cloned().map(Part::Row).collect();
+        }
+        titled_items(&t).or_else(|| divided(&t)).unwrap_or_else(|| vec![d.clone()])
+    }).collect()
 }
 
 /// The parts, with a label that goes on in the next row of its table as one cell of that row: a row's label too long
@@ -4026,7 +4179,7 @@ pub fn headings_apart(parts: Vec<Part>, horizontals: &[Rule], fills: &[FillBox])
 /// A table with two consecutive numbered headings is not changed. They are taken as rows with numbered labels.
 pub fn item_headings(parts: Vec<Part>) -> Vec<Part> {
     let cells = |r: &Rw| -> Vec<Blk> { py::sorted_by_key(r.r().cells.iter().filter(|c| c.has_boxes()).cloned().collect::<Vec<_>>(), |c| c.x()) };
-    let bold = |c: &Blk| c.r().boxes.iter().all(|b| b.r().words.iter().all(|w| crate::boundaries::is_bold(&w.r())));
+    let bold = |c: &Blk| c.r().boxes.iter().all(|b| crate::write::in_bold(&b.r().words));
     let words = |c: &Blk| -> Vec<String> { c.r().boxes.iter().flat_map(|b| b.r().words.iter().map(|w| w.r().text.clone()).collect::<Vec<_>>()).collect() };
     let is_heading = |r: &Rw, rows: &[Rw]| -> bool {
         let row = cells(r);

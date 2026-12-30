@@ -357,6 +357,40 @@ pub fn paragraphs(boxes: &[Bx]) -> Vec<Vec<Bx>> {
     out
 }
 
+/// Splits a paragraph before a line in bold that begins with a section number one level below the last numbered line in bold above it:
+/// "I. SPECIAL CONDITIONS" and "I.1. ORDER OF PRIORITY" are two headings. A line that is a word and a number alone, "PART I"
+/// below "CHAPTER IV" and "The Executive", begins the next heading too.
+fn numbers_apart(pars: Vec<Vec<Bx>>) -> Vec<Vec<Bx>> {
+    let number = |b: &Bx| -> Option<Vec<String>> {
+        let r = b.r();
+        (r.words.len() > 1 && in_bold(&r.words)).then(|| crate::tables::section_number(&r.words[0].r().text)).flatten()
+    };
+    let part = |b: &Bx| -> bool {
+        let r = b.r();
+        let [word, n] = &r.words[..] else { return false };
+        let (word, n) = (word.r().text.clone(), n.r().text.clone());
+        n.chars().all(|c| "IVX".contains(c) || c.is_ascii_digit()) && n.len() <= 4 && n.chars().filter(char::is_ascii_digit).count() < 2
+            && crate::levels::word_and_number(&format!("{word} {n}")) && in_bold(&r.words)
+    };
+    pars.into_iter().flat_map(|par| {
+        let mut out: Vec<Vec<Bx>> = vec![];
+        let mut above: Option<Vec<String>> = None;
+        let mut over = false;
+        for b in par {
+            let ns = number(&b);
+            let begins = over && part(&b);
+            over = in_bold(&b.r().words);
+            let below = above.as_ref().zip(ns.as_ref()).is_some_and(|(a, n)| n.len() == a.len() + 1 && n[..a.len()] == a[..]);
+            match out.last_mut() {
+                Some(l) if !below && !begins => l.push(b),
+                _ => out.push(vec![b]),
+            }
+            above = ns.or(above);
+        }
+        out
+    }).collect()
+}
+
 /// A paragraph's lines stand under each other at its line spacing, and a line that stands further under the line over
 /// it - more than AIRED times the spacing the run's lines stand at, the distance most of them stand near - begins a
 /// paragraph of its own: the air of a blank half line between two paragraphs that blocks_of glues into one block, under
@@ -544,6 +578,19 @@ fn look_of(boxes: &[Bx]) -> Option<(f64, bool)> {
         }
     }
     py::max_by_key(count.iter(), |(_, n)| **n).map(|((size, bold), _)| (*size as f64 / 100.0, *bold))
+}
+
+/// Whether at least nine in ten of the words' letters and digits are written in bold.
+pub fn in_bold(words: &[Wd]) -> bool {
+    let (mut bold, mut all) = (0, 0);
+    for w in words {
+        let raw = w.r().raw.clone().unwrap();
+        for ((_, _, looks, _), n) in raw.r().styles.clone().unwrap_or_default() {
+            all += n;
+            bold += if looks & BOLD != 0 { n } else { 0 };
+        }
+    }
+    all > 0 && 10 * bold >= 9 * all
 }
 
 /// The name as CSS takes it: a plain word, `-?[A-Za-z_][\w-]*` (Python's \w).
@@ -1341,7 +1388,7 @@ fn write_parts(parts: &[Part], images: &[(usize, K4, bool)], drawings: &[(usize,
                 let lined: Vec<Bx> = bxs.iter().filter(|b| !b.r().words.is_empty()).cloned().collect();
                 for run in style_runs(&bxs) {
                     let texted: Vec<Bx> = run.iter().filter(|b| !b.r().text().is_empty()).cloned().collect();
-                    let pars = apart_by_air(paragraphs(&texted), &lined);
+                    let pars = numbers_apart(apart_by_air(paragraphs(&texted), &lined));
                     let groups = if pars.len() > 1 { pars } else { vec![run.clone()] };
                     for par in groups {
                         // each line with its number, where the page numbers its lines (line_numbers): in the line, a tab

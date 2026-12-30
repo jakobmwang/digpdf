@@ -1,7 +1,7 @@
 //! The levels of a document's headings, found from the document as a whole.
 //!
-//! Eight properties show how the headings are arranged in a hierarchy: their size, bold type, the PDF's outline, the levels H1
-//! to H6 of its structure tree, their numbers (3, 3.2, 3.2.1), centring, italic type and capitals. None of them is right
+//! Nine properties show how the headings are arranged in a hierarchy: their size, bold type, the PDF's outline, the levels H1
+//! to H6 of its structure tree, their numbers (3, 3.2, 3.2.1), whether they have a number, centring, italic type and capitals. None of them is right
 //! in every document, so each is used only under a condition:
 //!
 //!   - Size, then bold type: a larger heading is above a smaller one, and a bold one above one of its size that is not.
@@ -22,9 +22,13 @@
 //!     is not the document's first heading: if only the upright ones have numbers, or the italic ones have letters in
 //!     brackets, such as (a), and the upright ones numbers such as 3.
 //!   - Capitals: between headings that are otherwise alike, if all the numbered ones are in capitals and left-aligned: the
-//!     left-aligned ones in lowercase letters are then below them. Headings in capitals can also be above others of the
+//!     left-aligned ones in lowercase letters are then below them. "C. Comparison" is below "V. DISCUSSION" in the same way,
+//!     if Roman numerals or whole numbers are only on headings in capitals and letters on the others. Headings in capitals can also be above others of the
 //!     same weight that are a little larger, if some stand directly above one of these and none directly below; not
 //!     those that a table or an image follows.
+//!   - Having a number: between headings that are otherwise alike, if some with a number stand directly above some without
+//!     ("Note 5. Debt" above "Term loans"). PART II is above Item 5 and 29. above (c) in the same way, and a title directly
+//!     above the numbered ones is above them all (places).
 //!
 //! The outline, or else the structure tree, or else the numbers give the order of the headings they identify; numbers with
 //! equally many parts, such as 3.2 and 4.1, usually have the same place in it. The other headings of the same style
@@ -56,14 +60,26 @@ const LONG: usize = 40;
 const APPENDIX: usize = 1000;
 const PARTS: usize = 9;
 
+/// The relative ranks of headings that look the same, by their type of number (place_of), the highest first. TITLE is a heading without a number directly above
+/// a numbered one, SUBTITLE one between a word and a number and a number: Annex 7, Emergency procedures, 1. Alarm. LEAD is one
+/// between a number and the first letter: 1. Accounting policies, Significant policies, (a) Accounts payable.
+const TITLE: usize = 0;
+const PART: usize = 1;
+const WORD: usize = 2;
+const SUBTITLE: usize = 3;
+const NUMBER: usize = 4;
+const LEAD: usize = 5;
+const LETTER: usize = 6;
+const PLAIN: usize = 7;
+
 /// The order of a style by what the page shows: its size (0 the largest), then not bold, not centred, italic, not in
 /// capitals. The last three are false for all headings where they do not count. Headings in capitals that are above others a
-/// little larger have the size of these.
-type Rank = (usize, bool, bool, bool, bool);
+/// little larger have the size of these. The last value is its place among the headings that look the same (places).
+type Rank = (usize, bool, bool, bool, bool, usize);
 
 /// The kind of a heading's number, by its form and, for numbers such as 3.2.1, its depth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Form {
+pub enum Form {
     /// 3, 3.2, A.1, II.1: with the number of its parts
     Decimal(usize),
     Roman,
@@ -111,6 +127,10 @@ struct Heading {
     number: Option<(Form, Vec<usize>)>,
     /// it begins with a number, or with a word and a number: NOTE 3, PART II, Appendix A
     counted: bool,
+    /// its relative rank by the type of its number (place_of)
+    place: usize,
+    /// it begins with a word in lowercase letters, as the second line of a heading does
+    lowercase: bool,
 }
 
 /// The levels of the headings `found`, in the document's order, each given as its page and its place in the page's
@@ -194,7 +214,7 @@ fn headings_of(pages: &[Vec<Option<Sect>>], found: &[(usize, usize)], sects: &[&
             page: p,
             size: largest.iter().rposition(|l| s.drawn <= *l).unwrap_or(0) + (title && !std::ptr::eq(*s, sects[0])) as usize,
             drawn: s.drawn,
-            bold: wholly(s.bold, s),
+            bold: crate::heads::boldly(s),
             centred,
             left: if s.mirror { 1000 - s.box_.2 } else { s.box_.0 },
             at_top,
@@ -203,9 +223,28 @@ fn headings_of(pages: &[Vec<Option<Sect>>], found: &[(usize, usize)], sects: &[&
             titles: pages[p][i + 1..].iter().flatten().next().is_some_and(|t| [TABLE, VISUAL, IMAGE].contains(&t.kind)),
             capitals: s.text.lines().map(str::trim).find(|l| !l.is_empty()).is_some_and(in_capitals),
             counted: number.is_some() || word_and_number(&s.text),
+            place: place_of(&s.text, number.as_ref().map(|n| n.0)),
+            lowercase: s.text.split_whitespace().next().is_some_and(|w| w.len() > 1 && w.chars().all(char::is_lowercase)),
             number,
         }
     }).collect();
+    // a letter after a word is its number, as in Appendix A, only if the first letter or two letters in order stand after that word
+    // in the document, if nothing or a sign follows it, or if it is I, V or X, which can be a Roman numeral: "RNAV T Route" and "Mode C (FAR 91.215)" have no number
+    let lettered: Vec<Option<(String, u8, bool)>> = sects.iter().map(|s| {
+        let mut words = s.text.lines().next().unwrap_or("").split_whitespace();
+        let (word, second) = (words.next()?, words.next()?);
+        let letter = second.trim_end_matches(|c: char| !c.is_alphanumeric());
+        (letter.len() == 1 && letter.as_bytes()[0].is_ascii_uppercase()).then(|| (word.to_lowercase(), letter.as_bytes()[0], letter != second || words.next().is_none()))
+    }).collect();
+    let letters: HashSet<(&str, u8)> = lettered.iter().flatten().map(|(w, l, _)| (w.as_str(), *l)).collect();
+    for (h, own) in out.iter_mut().zip(&lettered) {
+        if let Some((word, letter, closed)) = own {
+            let near = |l: u8| letters.contains(&(word.as_str(), l));
+            if [PART, WORD].contains(&h.place) && !closed && !near(b'A') && !near(letter - 1) && !near(letter + 1) && !["I", "V", "X"].contains(&(*letter as char).to_string().as_str()) {
+                h.place = PLAIN;
+            }
+        }
+    }
     // a heading that begins where the left-aligned headings of its size and weight do is one of them, also when it ends
     // about as far from the right edge
     let begin: HashSet<(usize, bool, i64)> = out.iter().filter(|h| h.centred == Some(false)).map(|h| (h.size, h.bold, h.left)).collect();
@@ -300,8 +339,8 @@ impl OnPage {
 
 /// The number a heading's text begins with: its form and its value, a value for each part of 3.2.1. A single letter such
 /// as V can be a Roman numeral too: it is read as the one that comes next after `last`, the form and the values of the
-/// number before it, if one of them does. `appendix` is the first value of the last number like A.1 or II.1.
-fn number_of(text: &str, last: Option<&(Form, Vec<usize>)>, appendix: Option<usize>) -> Option<(Form, Vec<usize>)> {
+/// number before it, if one of them does, and otherwise as a Roman numeral. `appendix` is the first value of the last number like A.1 or II.1.
+pub fn number_of(text: &str, last: Option<&(Form, Vec<usize>)>, appendix: Option<usize>) -> Option<(Form, Vec<usize>)> {
     let text = text.lines().next()?.trim().trim_start_matches('§').trim_start();
     let c: Vec<char> = text.chars().collect();
     let chinese = |t: &[char]| -> Option<usize> {
@@ -377,7 +416,7 @@ fn number_of(text: &str, last: Option<&(Form, Vec<usize>)>, appendix: Option<usi
     }
     let next = |form: Form, v: usize| last.is_some_and(|(f, l)| *f == form && l[l.len() - 1] + 1 == v);
     match (letter(&token), roman(&token)) {
-        (Some(l), Some(r)) if next(Form::Roman, r) || !next(Form::Letter, l) && token == "I" => Some((Form::Roman, vec![r])),
+        (Some(l), Some(r)) if next(Form::Roman, r) || !(next(Form::Letter, l) || token != "I" && next(Form::Letter, l - 1)) => Some((Form::Roman, vec![r])),
         (Some(l), _) => Some((Form::Letter, vec![l])),
         (None, Some(r)) => Some((Form::Roman, vec![r])),
         (None, None) => match token.as_bytes() {
@@ -388,11 +427,30 @@ fn number_of(text: &str, last: Option<&(Form, Vec<usize>)>, appendix: Option<usi
 }
 
 /// Whether a heading's text begins with a word and a number or a letter, as NOTE 3, PART II and Appendix A do.
-fn word_and_number(text: &str) -> bool {
+pub fn word_and_number(text: &str) -> bool {
     let mut words = text.split(|c: char| c.is_whitespace() || ".:-–—".contains(c)).filter(|w| !w.is_empty());
     let word = words.next().is_some_and(|w| w.chars().count() > 2 && w.chars().all(|c| c.is_alphabetic()));
     let letter = |w: &str| w.len() == 1 && w.as_bytes()[0].is_ascii_uppercase();
     word && words.next().is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()) || letter(w) || roman(w).is_some())
+}
+
+/// The relative rank of a heading among others that look the same, by the type of its number: PART for a word and a Roman numeral
+/// (PART II), WORD for another word and number (Item 5), NUMBER for a number such as 3 or 3.2, LETTER for a letter or a
+/// number in brackets, such as A. and (c), and PLAIN without a number. A date or a year, such as December 31, 2005 or Fiscal 2023, is no number.
+fn place_of(text: &str, form: Option<Form>) -> usize {
+    let words: Vec<&str> = text.split_whitespace().take(3).collect();
+    let year = |w: &str| w.len() >= 4 && w.chars().take(4).all(|c| c.is_ascii_digit());
+    if words.len() == 3 && year(words[2]) && (words[1].ends_with(',') || form.is_some()) {
+        return PLAIN;
+    }
+    let second = text.split(|c: char| c.is_whitespace() || ".:-–—".contains(c)).filter(|w| !w.is_empty()).nth(1);
+    match form {
+        Some(Form::Letter | Form::SmallLetter | Form::Closed | Form::InBrackets | Form::LetterInBrackets | Form::ChineseInBrackets) => LETTER,
+        Some(_) => NUMBER,
+        None if !word_and_number(text) || second.is_some_and(year) => PLAIN,
+        None if second.is_some_and(|w| roman(w).is_some()) => PART,
+        None => WORD,
+    }
 }
 
 /// The value of a Roman numeral in capitals, up to 39.
@@ -406,7 +464,7 @@ fn roman(t: &str) -> Option<usize> {
 /// The rank of each heading's style (Rank).
 fn ranks_of(headings: &[Heading]) -> Vec<Rank> {
     let alike = |same: &dyn Fn(&Heading) -> bool| -> Vec<usize> { (0..headings.len()).filter(|&i| same(&headings[i])).collect() };
-    let mut out: Vec<Rank> = headings.iter().map(|h| (h.size, !h.bold, false, false, false)).collect();
+    let mut out: Vec<Rank> = headings.iter().map(|h| (h.size, !h.bold, false, false, false, 0)).collect();
     let groups: HashSet<(usize, bool)> = headings.iter().map(|h| (h.size, h.bold)).collect();
     for (size, bold) in groups {
         let group = alike(&|h| (h.size, h.bold) == (size, bold));
@@ -418,9 +476,17 @@ fn ranks_of(headings: &[Heading]) -> Vec<Rank> {
             let numbers = |italic: bool| part.iter().filter(move |&&i| headings[i].italic == italic).filter_map(|&i| headings[i].number.as_ref());
             let counted = numbers(false).next().is_some() && numbers(false).all(|n| matches!(n.0, Form::Decimal(_)));
             let any = |italic: bool| part.iter().any(|&i| headings[i].italic == italic && headings[i].counted);
-            let below = !any(true) && any(false)
+            // the italic headings that have an upright one directly below them, and the other way round
+            let pairs = |italic: bool| part.windows(2).filter(move |w| w[1] == w[0] + 1 && headings[w[1]].follows && headings[w[0]].italic == italic && headings[w[1]].italic != italic)
+                .map(|w| (&headings[w[0]], &headings[w[1]]));
+            // one without a number directly above one with a number is its title
+            let title = pairs(true).any(|(a, b)| b.counted && !a.counted);
+            let below = !any(true) && any(false) && !title
                 || counted && numbers(true).all(|n| n.0 == Form::LetterInBrackets);
-            let slant = part.first().is_some_and(|&i| !headings[i].italic || i > 0 && below);
+            // the italic ones are not below the upright ones if an italic one is directly above an upright one with a lower place, and
+            // no upright one directly above an italic one
+            let above = pairs(true).any(|(a, b)| a.place < b.place) && pairs(false).next().is_none();
+            let slant = part.first().is_some_and(|&i| !headings[i].italic || i > 0 && below) && !above;
             for &i in &part {
                 out[i].2 = centring && !centred;
                 out[i].3 = slant && headings[i].italic;
@@ -432,6 +498,15 @@ fn ranks_of(headings: &[Heading]) -> Vec<Rank> {
             if !counted.is_empty() && counted.iter().all(|&i| headings[i].capitals && left(i)) {
                 others.into_iter().for_each(|i| out[i].4 = !headings[i].capitals && left(i));
             }
+            // Roman numerals or whole numbers on headings in capitals, and letters on those in lowercase letters: "C. Comparison"
+            // before "V. DISCUSSION" on a page is a section of IV
+            let of = |capitals: bool, form: fn(&Form) -> bool| {
+                let mut numbers = part.iter().filter(|&&i| headings[i].capitals == capitals).filter_map(|&i| headings[i].number.as_ref()).peekable();
+                numbers.peek().is_some() && numbers.all(|n| form(&n.0))
+            };
+            if of(true, |f| matches!(f, Form::Roman | Form::Decimal(1))) && of(false, |f| *f == Form::Letter) {
+                part.iter().filter(|&&i| !headings[i].capitals && headings[i].number.is_some()).for_each(|&i| out[i].4 = true);
+            }
         }
     }
     // headings in capitals that are a little smaller than others of the same weight in lowercase letters are above them if
@@ -440,7 +515,8 @@ fn ranks_of(headings: &[Heading]) -> Vec<Rank> {
     let mut pairs: BTreeMap<(usize, usize, bool), bool> = BTreeMap::new();
     for w in headings.windows(2).filter(|w| w[1].follows && w[0].bold == w[1].bold && w[0].capitals != w[1].capitals) {
         let (upper, lower) = if w[0].capitals { (&w[0], &w[1]) } else { (&w[1], &w[0]) };
-        if upper.size > lower.size && lower.drawn <= CAPITALS * upper.drawn {
+        // the title of a table or an image can stand directly below any heading
+        if upper.size > lower.size && lower.drawn <= CAPITALS * upper.drawn && !upper.titles {
             *pairs.entry((upper.size, lower.size, upper.bold)).or_insert(true) &= w[0].capitals;
         }
     }
@@ -455,7 +531,71 @@ fn ranks_of(headings: &[Heading]) -> Vec<Rank> {
         if !h.capitals {
             rank.4 |= under.contains(&(h.size, h.bold));
         } else if let Some(&lower) = over.get(&(h.size, h.bold)).filter(|_| !h.titles) {
-            *rank = (lower, !h.bold, false, false, false);
+            *rank = (lower, !h.bold, false, false, false, 0);
+        }
+    }
+    for (i, place) in places(headings, &out).into_iter().enumerate() {
+        out[i].5 = place;
+    }
+    out
+}
+
+/// The place of each heading among those of the same rank, 0 the highest.
+///
+/// Two kinds of headings (place_of) have different places if the higher kind stands directly above the lower one more often
+/// than the reverse, and more than once if there are headings on several pages. "Item 4" without text can stand directly
+/// above "PART II": the reverse is not counted for PART. A heading that begins with a lowercase letter directly below another one is the rest of
+/// that heading, and has its place.
+fn places(headings: &[Heading], ranks: &[Rank]) -> Vec<usize> {
+    let n = headings.len();
+    // whether the heading stands directly below the one before it, and both look the same
+    let joined = |i: usize| i > 0 && i < n && headings[i].follows && ranks[i] == ranks[i - 1];
+    let mut place: Vec<usize> = headings.iter().map(|h| h.place).collect();
+    // its number is the first one in a sequence
+    let first = |i: usize| headings[i].number.as_ref().is_some_and(|x| x.1 == [1]);
+    for i in (0..n.saturating_sub(1)).rev().filter(|&i| headings[i].place == PLAIN) {
+        // the kinds of the headings directly above it
+        let above: Vec<usize> = (1..=i).rev().take_while(|&k| joined(k)).map(|k| headings[k - 1].place).collect();
+        // a sequence of numbers begins below it, even with text in between
+        let begins = ranks[i + 1] == ranks[i] && place[i + 1] == NUMBER && first(i + 1);
+        if joined(i + 1) && above.iter().all(|k| *k == PLAIN) && place[i + 1] <= NUMBER {
+            place[i] = TITLE;
+        } else if above.iter().any(|k| *k != PLAIN) && above.iter().all(|k| *k <= WORD || *k == PLAIN)
+            && (joined(i + 1) && [SUBTITLE, NUMBER].contains(&place[i + 1]) || begins) {
+            place[i] = SUBTITLE;
+        } else if ranks[i + 1] == ranks[i] && (place[i + 1] == LEAD || place[i + 1] == LETTER && first(i + 1)) && (i == 0 || ranks[i - 1] != ranks[i] || headings[i - 1].place <= NUMBER || headings[i - 1].place == PLAIN) {
+            place[i] = LEAD;
+        }
+    }
+    // a run of them under a letter belongs to that letter
+    for i in 1..n {
+        if place[i] == LEAD && ranks[i - 1] == ranks[i] && [LETTER, PLAIN].contains(&place[i - 1]) {
+            place[i] = PLAIN;
+        }
+    }
+    for i in 1..n {
+        if headings[i].lowercase && headings[i].place == PLAIN && joined(i) {
+            place[i] = place[i - 1];
+        }
+    }
+    let several = headings.iter().any(|h| h.page != headings[0].page) as usize;
+    let mut groups: IndexMap<Rank, Vec<usize>> = IndexMap::default();
+    (0..n).for_each(|i| groups.entry(ranks[i]).or_default().push(i));
+    let mut out = vec![0; n];
+    for own in groups.values() {
+        let mut kinds: Vec<usize> = own.iter().map(|&i| place[i]).collect();
+        kinds.sort();
+        kinds.dedup();
+        let pairs: Vec<(usize, usize)> = own.iter().filter(|&&i| joined(i) || i > 0 && ranks[i] == ranks[i - 1] && place[i - 1] == LEAD && place[i] == LETTER).map(|&i| (place[i - 1], place[i])).collect();
+        let mut lower = 0;
+        for w in kinds.windows(2) {
+            let down = pairs.iter().filter(|(a, b)| *a <= w[0] && *b >= w[1]).count();
+            let up = pairs.iter().filter(|(a, b)| *a >= w[1] && *b <= w[0] && *b != PART).count();
+            // a single title, with others that look the same but are above no number before it, is one of these: "Special
+            // Awareness Training Areas" above "Mode C (FAR 91.215)", after "National Security Area"
+            let one_of_many = w[0] == TITLE && down == 1 && own.iter().take_while(|&&i| place[i] != TITLE).any(|&i| place[i] == PLAIN);
+            lower += (down > up && down > several && !one_of_many) as usize;
+            own.iter().filter(|&&i| place[i] == w[1]).for_each(|&i| out[i] = lower);
         }
     }
     out
@@ -470,7 +610,6 @@ fn centring_counts(headings: &[Heading], group: &[usize]) -> bool {
     let group: Vec<usize> = group.iter().copied().filter(|&i| headings[i].centred.is_some()).collect();
     let centred = |i: usize| headings[i].centred == Some(true);
     let first = group.iter().take_while(|&&i| centred(i)).count();
-    let over = group.windows(2).filter(|w| centred(w[0]) && !centred(w[1])).count();
     if first == 0 || first == group.len() {
         return false;
     }
@@ -478,7 +617,11 @@ fn centring_counts(headings: &[Heading], group: &[usize]) -> bool {
     // it is bold: such a line is the link "Index" in the page header
     let title = &headings[group[0]];
     let begins = headings[..group[0]].iter().all(|h| h.page == title.page && (h.size, !h.bold) > (title.size, !title.bold));
-    over > 1 || begins && (first > 1 || title.at_top)
+    let title = begins && (first > 1 || title.at_top);
+    // "Abstract" under the authors of an article is not above the headings that follow it: the first centred headings are
+    // counted only if one of them is the title
+    let from = if title { 0 } else { first };
+    title || group[from..].windows(2).filter(|w| centred(w[0]) && !centred(w[1])).count() > 1
 }
 
 /// The depth of each heading's number, from 0, where the numbers of the document say how its headings are ordered.
@@ -541,8 +684,11 @@ fn numbering(headings: &[Heading]) -> Vec<Option<usize>> {
     let above = |a: usize, b: usize| {
         let of = |a, b| starts.get(&(a, b)).copied().unwrap_or(0);
         match (forms[a], forms[b]) {
-            (Form::Decimal(x), Form::Decimal(y)) if x > 1 && y > 1 => x < y,
-            (Form::Decimal(_) | Form::Letter | Form::Roman, Form::Decimal(y)) if y > 1 => of(a, b) > of(b, a),
+            // the numbers 2.1 can be of two kinds, the sections of a report and the parts of a list in one of them: 2.1.1 is below
+            // the kind whose numbers it continues
+            (Form::Decimal(x), Form::Decimal(y)) if x > 1 && y > 1 => x < y && (of(a, b) > 0 || !(0..n).any(|o| forms[o] == forms[a] && of(o, b) > 0)),
+            // a small "1." within a section can have a larger 1.1.1 immediately after it: it is above it only if at least half of its kind are
+            (Form::Decimal(_) | Form::Letter | Form::Roman, Form::Decimal(y)) if y > 1 => of(a, b) > of(b, a) && (style[a] <= style[b] || 2 * of(a, b) >= parted[a].len()),
             // the appendices A, B, C after the sections 1, 2, 3 start once too, and look as the sections do
             _ => begins[a] < begins[b] && of(a, b) > of(b, a) && (of(a, b) > 1 || style[a] < style[b]),
         }
@@ -724,7 +870,19 @@ fn classes_of(headings: &[Heading], ranks: &[Rank], named: Source, numbers: &[Op
             depth[i] = depth[i].filter(|_| above.is_none_or(|(_, z)| headings[i].size >= *z));
         }
     }
-    let style = |i: usize| (headings[i].size, headings[i].bold, headings[i].centred, headings[i].italic, ranks[i].4);
+    if by_numbers {
+        // "2. Gas" within section 1.2.3 can have the number of a chapter. If it is set smaller than the usual size of the headings
+        // of its depth, and smaller than the usual size of those of a deeper level, the number does not give its level
+        let size: BTreeMap<usize, usize> = usual((0..n).map(|i| (depth[i], Some(headings[i].size)))).into_iter().collect();
+        for i in 0..n {
+            let small = |d: usize| headings[i].size > size[&d] && size.range(d + 1..).any(|(_, z)| headings[i].size > *z);
+            depth[i] = depth[i].filter(|&d| !small(d));
+        }
+    }
+    // the outline and the structure tree specify directly the levels of headings with and without a number
+    let place = |i: usize| if by_numbers { ranks[i].5 } else { 0 };
+    let style = |i: usize| (headings[i].size, headings[i].bold, headings[i].centred, headings[i].italic, ranks[i].4, place(i));
+    let rank = |i: usize| (ranks[i].0, ranks[i].1, ranks[i].2, ranks[i].3, ranks[i].4, place(i));
     // a heading without a number can be the only one with its depth among those that look like it. It keeps that depth
     // where it is their title, a higher one that comes first with the next of them below it, or where it is lower than
     // they are. Otherwise it has their depth: one tagged H1 between several H2, or one larger than the most frequent size of its depth
@@ -754,9 +912,9 @@ fn classes_of(headings: &[Heading], ranks: &[Rank], named: Source, numbers: &[Op
         highest.or_else(|| most(of.iter().copied()))
     };
     let of_style: HashMap<_, _> = grouped((0..n).map(|i| (Some(style(i)), depth[i]))).into_iter().map(|(k, of)| (k, common(&of))).collect();
-    let of_rank: HashMap<_, _> = grouped((0..n).map(|i| (Some(ranks[i]), depth[i]))).into_iter().map(|(k, of)| (k, common(&of))).collect();
+    let of_rank: HashMap<_, _> = grouped((0..n).map(|i| (Some(rank(i)), depth[i]))).into_iter().map(|(k, of)| (k, common(&of))).collect();
     for i in 0..n {
-        depth[i] = depth[i].or_else(|| of_style.get(&style(i)).or_else(|| of_rank.get(&ranks[i])).copied().flatten());
+        depth[i] = depth[i].or_else(|| of_style.get(&style(i)).or_else(|| of_rank.get(&rank(i))).copied().flatten());
     }
     // a level the structure tree gives to headings of two sizes, or to bold ones and others, is divided if some headings of
     // the one style stand below several of the other, or if the larger style is that of the first heading and is used once
